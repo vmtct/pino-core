@@ -105,9 +105,7 @@ test("quantity grant, repeated pots, stale revision, idempotency and immutable r
  db.close();
 });
 
-test("application command verifies scope and authority, replays without regrant, and rolls back failed audit", async()=>{
- const {executeGardenFoundationCommand,readGardenFoundation}=await import("../src/modules/pinoria/application/pinoria-garden-foundation-command-service.ts");
- const {resolveAvatarWorldLearner}=await import("../src/modules/pinoria/application/world-avatar-learner-eligibility.ts");
+function commandFixture(){
  const db=setup();
  db.exec(`ALTER TABLE pinoria_selfs ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
  ALTER TABLE student_center_affiliations ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
@@ -117,6 +115,46 @@ test("application command verifies scope and authority, replays without regrant,
   prepare(sql){return {bind(...args){return {sql,args,async first(){return db.prepare(sql).get(...args)??null},async all(){return {results:db.prepare(sql).all(...args)}}}}}},
   async batch(stmts){db.exec("BEGIN");try{for(const s of stmts)db.prepare(s.sql).run(...s.args);db.exec("COMMIT");return []}catch(e){db.exec("ROLLBACK");throw e}}
  };
+ return {db,d1};
+}
+
+test("PAP-2946 BO Center operations: Manager grants once and Founder reads the same garden",async t=>{
+ const {dispatchPrivateGarden}=await import("../src/transport/bo/pinoria-garden-private.ts");
+ const {db,d1}=commandFixture();
+ t.after(()=>db.close());
+ const route=(role,user,body,key)=>{
+  const principal={externalProvider:"local_password",userId:user};
+  const ctx={requestId:id(62),environment:"staging",actor:{actorType:"user",actorId:user}};
+  const request={method:body?"POST":"GET",path:"pinoria/garden/learners/"+self+"/worlds/"+instance,
+   resource:{centerId:center},body,idempotencyKey:key};
+  const host={operations:async(p,c,action,target)=>{
+   assert.equal(p.userId,user);assert.equal(c,center);assert.equal(target,self);
+   assert.equal(action,body?.kind??"read");
+   return {surface:"BO",role,actorId:user,centerId:center};
+  }};
+  return dispatchPrivateGarden(d1,ctx,principal,request,host,true);
+ };
+ const writeBo=(body,key)=>route("Manager",actor,{worldVersion:1,reason:"QA Center",...body},key);
+ const init=await writeBo({kind:"INIT",expectedVersion:0},"qa-init");
+ assert.equal(init.body.data.version,1);
+ const grant={kind:"GRANT",expectedVersion:1,itemId:seed,itemRevision:1,quantity:3};
+ const receipt=await writeBo(grant,"qa-seeds");
+ assert.deepEqual(await writeBo(grant,"qa-seeds"),receipt);
+ await writeBo({kind:"UNLOCK",expectedVersion:2,lane:4,slot:0},"qa-lane");
+ await writeBo({kind:"UNLOCK",expectedVersion:3,lane:4,slot:5},"qa-slot");
+ const manager=await route("Manager",actor);
+ assert.equal(manager.status,200);
+ assert.deepEqual(await route("Founder",id(63)),manager);
+ assert.equal(manager.body.data.version,4);
+ assert.equal(manager.body.data.inventory[0].quantity,3);
+ assert.deepEqual(manager.body.data.capacity,[{lane:4,slot:0},{lane:4,slot:5}]);
+ assert.equal(count(db,"pinoria_garden_commands"),4);
+});
+
+test("application command verifies scope and authority, replays without regrant, and rolls back failed audit", async()=>{
+ const {executeGardenFoundationCommand,readGardenFoundation}=await import("../src/modules/pinoria/application/pinoria-garden-foundation-command-service.ts");
+ const {resolveAvatarWorldLearner}=await import("../src/modules/pinoria/application/world-avatar-learner-eligibility.ts");
+ const {db,d1}=commandFixture();
  const subject=await resolveAvatarWorldLearner(d1,self,center);
  const context={requestId:id(61),environment:"staging",actor:{actorType:"user",actorId:actor,subject:"test"}};
  const target={worldInstanceId:instance,worldVersion:1,expectedVersion:0,reason:"pilot"};
