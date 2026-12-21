@@ -259,3 +259,20 @@ test("PAP-2947 TOS PA Execution reads one active classroom shift using effective
  db.exec("UPDATE workforce_shift_assignments SET status='CANCELLED'");
  assert.equal(await check("11:00"),null);
 });
+
+test("PAP-2947 TOS PA Execution rejects forged authority and missing class before writes",async()=>{
+ const {dispatchGardenPasswordRequest}=await import("../src/transport/tos/pinoria-garden-execution.ts");
+ const ctx={environment:"staging",actor:{actorType:"user",actorId:actor}};
+ const principal={userId:actor,externalProvider:"local_password"};
+ const body={centerId:center,runningClassId:id(96),teachingContextKey:"lesson",kind:"harvest",
+  windowId:id(95),version:1,worldVersion:1,slot:"1.1",reason:"lesson"};
+ const request={method:"POST",path:"pinoria/garden/learners/"+self+"/worlds/"+instance+"/execute",idempotencyKey:"qa"};
+ const db={prepare:()=>assert.fail("unexpected database access")};
+ const access={authorizeGardenPaActor:async()=>{throw new Error("PA check reached");}};
+ const call=(patch={},context=ctx)=>dispatchGardenPasswordRequest(db,context,access,principal,null,{...request,body:{...body,...patch}});
+ assert.equal(await call({},{...ctx,environment:"production"}),null);
+ for(const patch of [{assigned:true},{role:"PA"},{actorId:actor},{kind:"GRANT"},{runningClassId:null},{teachingContextKey:""}]){
+  await assert.rejects(call(patch),{httpStatus:400});
+ }
+ await assert.rejects(call(),/PA check reached/);
+});

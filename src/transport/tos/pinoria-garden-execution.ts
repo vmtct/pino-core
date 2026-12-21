@@ -1,3 +1,6 @@
+import type {AccessService} from "../../modules/access-control/application/access-service";
+import type {StaffMemberAccessProof} from "../../modules/access-control/domain/types";
+import {gardenClassResponsibility} from "./pinoria-garden-classroom";
 // PAP-2947 Sky Garden. Private PA adapter. Host must verify active classroom assignment.
 import type {RequestContext} from "../../app/request-context";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
@@ -70,4 +73,20 @@ export async function dispatchPaGarden(db:D1Database,ctx:RequestContext,principa
    throw new DomainError({code:ErrorCode.Conflict,message:"Refresh garden and verify the selected plant",category:"conflict",httpStatus:409});
   throw error;
  }
+}
+
+export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestContext,access:AccessService,
+ principal:AccessPrincipal,proof:StaffMemberAccessProof|null,request:Pick<BoAccessRequest,"method"|"path"|"body"|"idempotencyKey">){
+ if(ctx.environment!=="staging"||!/^pinoria\/garden\/learners\/[^/]+\/worlds\/[^/]+\/execute$/.test(request.path))return null;
+ if(!request.body||typeof request.body!=="object"||Array.isArray(request.body))invalid();
+ const {centerId:rawCenter,runningClassId:rawClass,teachingContextKey,...body}=request.body as Record<string,unknown>;
+ const centerId=id<"center">(rawCenter),runningClassId=id<"running_class">(rawClass);
+ if(typeof teachingContextKey!=="string"||!teachingContextKey.trim())invalid();
+ return dispatchPaGarden(db,ctx,principal,{...request,resource:{centerId},body},async(user,scope)=>{
+  const duty=await gardenClassResponsibility(db,access,user,proof,{
+   centerId,runningClassId,teachingContextKey,selfId:id<"pinoria_self">(scope.selfId)
+  });
+  if(duty!=="TEACHER"&&duty!=="TEACHING_ASSISTANT")denied();
+  return {...scope,actorId:user.userId,role:"PA",surface:"TOS",assigned:true};
+ },true);
 }
