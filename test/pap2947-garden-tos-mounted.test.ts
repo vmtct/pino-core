@@ -13,7 +13,8 @@ import {WorkforceStaffMemberAccessProofProvider} from "../src/modules/workforce/
 
 afterEach(()=>{vi.useRealTimers();});
 
-it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in one password session",{timeout:30_000},async()=>{
+for(const assigned of ["A","B"] as const){
+it("PAP-2947 TOS PA Execution Center "+assigned+" rechecks Center, assignment and Garden grant in one password session",{timeout:30_000},async()=>{
 
   const db=env.DB;
   // Revision timestamps come from SQLite's clock. Use the next Tuesday after today.
@@ -25,11 +26,12 @@ it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in on
   const pepper="synthetic-PAP2947-pa-fixture-pepper-32", password="QA-Garden-Synthetic-password!";
   await ensurePermissionRegistry(db,context);
   const staffMemberId=createCanonicalId<"staff_member">(), userId=createCanonicalId<"access_user">();
-  const center=createCanonicalId<"center">(), other=createCanonicalId<"center">();
+  const a=createCanonicalId<"center">(), b=createCanonicalId<"center">();
+  const [center,other]=assigned==="A"?[a,b] as const:[b,a] as const;
   const role=createCanonicalId<"access_role">(), gardenRole=createCanonicalId<"access_role">(), now=new Date().toISOString();
-  const email="qa-garden-pa@pino.invalid";
+  const email="qa-garden-pa-"+assigned.toLowerCase()+"@pino.invalid";
   await db.batch([
-    ...[center,other].map(id=>db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(id,"qa-"+id.slice(-8),"QA "+id.slice(-8),now,now)),
+    ...[a,b].map(id=>db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(id,"qa-"+id.slice(-8),"QA "+id.slice(-8),now,now)),
     db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(staffMemberId,email,now,now),
     db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(userId,staffMemberId,now,now),
     db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,'pa-staff','PA fixture','custom','active',?,?)").bind(role,now,now),
@@ -195,3 +197,5 @@ it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in on
   expect((await mount()).status).toBe(403);
   expect(await db.prepare("SELECT count(*) AS n FROM pinoria_garden_actions WHERE actor_id=? AND self_id=? AND world_id=?").bind(userId,selfId,instance).first()).toMatchObject({n:6});
 });
+
+}
