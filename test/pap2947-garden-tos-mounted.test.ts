@@ -125,10 +125,10 @@ it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in on
   const {gardenCatalog}=await import("../src/modules/pinoria/application/pinoria-garden-catalog");
   const {gardenActivities}=await import("../src/modules/pinoria/application/pinoria-garden-activity");
   const fixture={...context,environment:"staging" as const,actor:{actorType:"user" as const,actorId:userId,subject:"fixture"}};
-  const ho=gardenCatalog(db,fixture,async()=>({surface:"HO",role:"Founder",actorId:userId}),"roots");
+  const ho=gardenCatalog(db,fixture,()=>Promise.resolve({surface:"HO",role:"Founder",actorId:userId} as const),"roots");
   const draft=await ho.write({action:"create",kind:"ACTIVITY",key:"class",name:"Class",config:{actions:["pot"]},reason:"qa",requestKey:"draft"});
   await ho.write({action:"publish",itemId:draft.itemId,expected:1,requestKey:"pub",reason:"qa"});
-  const ops=gardenActivities(db,fixture,async()=>({surface:"BO",role:"Manager",actorId:userId,centerId}));
+  const ops=gardenActivities(db,fixture,()=>Promise.resolve({surface:"BO",role:"Manager",actorId:userId,centerId} as const));
   const opened=await ops.change({rootId:draft.itemId,expected:0,revision:2,enabled:true,startMs:Date.now()-60000,endMs:Date.now()+60000,requestKey:"open",reason:"qa"});
   const mount=()=>executeTosLearningPasswordRequest(staging,{method:"POST",path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/execute",idempotencyKey:"garden-mount",body:{...body,runningClassId,teachingContextKey:lesson.teachingContextKey,windowId:opened.id,version:4}},token);
   expect((await mount()).status).toBe(200);
