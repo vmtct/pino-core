@@ -142,6 +142,11 @@ it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in on
   await ho.write({action:"publish",itemId:draft.itemId,expected:1,requestKey:"pub",reason:"qa"});
   const ops=gardenActivities(db,fixture,()=>Promise.resolve({surface:"BO",role:"Manager",actorId:userId,centerId} as const));
   const opened=await ops.change({rootId:draft.itemId,expected:0,revision:2,enabled:true,startMs:Date.now()-60000,endMs:Date.now()+60000,requestKey:"open",reason:"qa"});
+  const snapshot=(classId:string=runningClassId)=>executeTosLearningPasswordRequest(staging,{
+    method:"POST",path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/snapshot",
+    body:{centerId,runningClassId:classId,teachingContextKey:lesson.teachingContextKey}},token);
+  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:7,placements:[],windows:[{windowId:opened.id}]}}});
+  expect((await snapshot(createCanonicalId())).status).toBe(403);
   const mount=(idempotencyKey="garden-mount",patch:Record<string,unknown>={})=>executeTosLearningPasswordRequest(staging,{method:"POST",path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/execute",idempotencyKey,body:{...body,runningClassId,teachingContextKey:lesson.teachingContextKey,windowId:opened.id,version:7,...patch}},token);
   expect((await mount()).status).toBe(200);
   expect((await mount()).status).toBe(200);
@@ -158,6 +163,7 @@ it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in on
   const activeTime=Date.now();
   vi.setSystemTime(activeTime+60000);
   expect((await mount()).status).toBe(403);
+  expect((await snapshot()).status).toBe(403);
   vi.setSystemTime(activeTime);
   expect((await mount()).status).toBe(200);
   expect(await db.prepare("SELECT quantity FROM pinoria_garden_inventory WHERE self_id=? AND item_id=?").bind(selfId,pot).first()).toMatchObject({quantity:1});
@@ -168,13 +174,16 @@ it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in on
   expect((await act(8,"formation",{expectedFormation:0,desired:[{lane:1,expertId:expert}]})).status).toBe(200);
   expect((await act(9,"plant",{slot:"1.1",seed,revision:1})).status).toBe(200);
   expect((await act(10,"swap",{slot:"1.1",to:"1.2"})).status).toBe(200);
+  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:11,placements:[{slot:"1.2",seed}]}}});
   expect((await act(11,"replace",{slot:"1.2",seed,revision:1,confirmLoss:true})).status).toBe(200);
   vi.setSystemTime(activeTime+2000);
   const harvest=()=>act(12,"harvest",{slot:"1.2"});
   expect((await harvest()).status).toBe(200);
   expect((await harvest()).status).toBe(200);
   expect(await db.prepare("SELECT quantity FROM pinoria_garden_inventory WHERE self_id=? AND item_id=?").bind(selfId,crop).first()).toMatchObject({quantity:2});
+  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:13,placements:[]}}});
   await db.prepare("DELETE FROM access_role_permissions WHERE role_id=?").bind(gardenRole).run();
+  expect((await snapshot()).status).toBe(403);
   await expect(access.authorizeGardenPaActor(principal,center,proof)).rejects.toMatchObject({httpStatus:403});
   expect((await mount()).status).toBe(403);
   expect(await db.prepare("SELECT count(*) AS n FROM pinoria_garden_actions WHERE actor_id=? AND self_id=? AND world_id=?").bind(userId,selfId,instance).first()).toMatchObject({n:6});
