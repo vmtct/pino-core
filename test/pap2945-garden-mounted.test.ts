@@ -16,6 +16,10 @@ it("loads Garden items and roots through the private HO Founder session",async()
   for(const path of ["pinoria/garden/items","pinoria/garden/roots"]){
     const result=await executeHoWorldPasswordSession(staging,{method:"GET",path},token);
     expect(result.status).toBe(200);
-    expect(result.body).toMatchObject({data:expect.any(Array)});
+    const body: unknown = result.body;
+    if (!body || typeof body !== "object" || !("data" in body)) {
+      throw new Error("Missing Garden data for " + path);
+    }
+    expect(Array.isArray(body.data)).toBe(true);
   }
 });
