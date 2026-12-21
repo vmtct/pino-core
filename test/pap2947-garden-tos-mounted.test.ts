@@ -13,7 +13,7 @@ import {WorkforceStaffMemberAccessProofProvider} from "../src/modules/workforce/
 
 afterEach(()=>{vi.useRealTimers();});
 
-it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in one password session",{timeout:15_000},async()=>{
+it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in one password session",{timeout:30_000},async()=>{
 
   const db=env.DB;
   // Revision timestamps come from SQLite's clock. Use the next Tuesday after today.
@@ -117,27 +117,39 @@ it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in on
     db.prepare("INSERT INTO pinoria_garden_item_revisions VALUES(?,1,'Pot','{}',?,?)").bind(pot,userId,at),
     db.prepare("INSERT INTO pinoria_garden_item_heads VALUES(?,1,1)").bind(pot),
   ]);
-  for(const [index,kind] of ["INIT","UNLOCK","UNLOCK","GRANT"].entries()){
+  const crop=createCanonicalId(), seed=createCanonicalId(), expert=createCanonicalId();
+  await db.prepare("INSERT INTO pinoria_garden_items VALUES(?,'QA-CROP','CROP','QUANTITY')").bind(crop).run();
+  for(const [item,kind,policy,config] of [
+    [crop,"CROP","QUANTITY",{}],
+    [seed,"SEED","QUANTITY",{crop,units:2,lifecycle:"single",growthMs:1000}],
+    [expert,"EXPERT","UNIQUE",{levelCosts:[1,2]}],
+  ] as const){
+    if(item!==crop)await db.prepare("INSERT INTO pinoria_garden_items VALUES(?,?,?,?)").bind(item,"QA-"+kind,kind,policy).run();
+    await db.prepare("INSERT INTO pinoria_garden_item_revisions VALUES(?,1,?,?,?,?)").bind(item,kind,JSON.stringify(config),userId,at).run();
+    await db.prepare("INSERT INTO pinoria_garden_item_heads VALUES(?,1,1)").bind(item).run();
+  }
+  for(const [index,kind] of ["INIT","UNLOCK","UNLOCK","UNLOCK","GRANT","GRANT","GRANT"].entries()){
+    const grant=[pot,seed,expert][index-4]??null;
     const key=String(index+1).padStart(64,"0");
     await db.prepare("INSERT INTO pinoria_garden_commands(id,world_instance_id,self_id,center_id,actor_user_id,kind,expected_version,world_version,item_id,item_revision,quantity,lane,slot,reason,key_hash,fingerprint,occurred_at) VALUES(?,?,?,?,?,?,?,1,?,?,?,?,?,'QA',?,?,?)")
-      .bind(createCanonicalId(),instance,selfId,centerId,userId,kind,index,kind==="GRANT"?pot:null,kind==="GRANT"?1:null,kind==="GRANT"?2:null,kind==="UNLOCK"?1:null,kind==="UNLOCK"?index-1:null,key,key,at).run();
+      .bind(createCanonicalId(),instance,selfId,centerId,userId,kind,index,grant,kind==="GRANT"?1:null,kind==="GRANT"?2:null,kind==="UNLOCK"?1:null,kind==="UNLOCK"?index-1:null,key,key,at).run();
   }
   const {gardenCatalog}=await import("../src/modules/pinoria/application/pinoria-garden-catalog");
   const {gardenActivities}=await import("../src/modules/pinoria/application/pinoria-garden-activity");
   const fixture={...context,environment:"staging" as const,actor:{actorType:"user" as const,actorId:userId,subject:"fixture"}};
   const ho=gardenCatalog(db,fixture,()=>Promise.resolve({surface:"HO",role:"Founder",actorId:userId} as const),"roots");
-  const draft=await ho.write({action:"create",kind:"ACTIVITY",key:"class",name:"Class",config:{actions:["pot"]},reason:"qa",requestKey:"draft"});
+  const draft=await ho.write({action:"create",kind:"ACTIVITY",key:"class",name:"Class",config:{actions:["pot","formation","plant","swap","replace","harvest"]},reason:"qa",requestKey:"draft"});
   await ho.write({action:"publish",itemId:draft.itemId,expected:1,requestKey:"pub",reason:"qa"});
   const ops=gardenActivities(db,fixture,()=>Promise.resolve({surface:"BO",role:"Manager",actorId:userId,centerId} as const));
   const opened=await ops.change({rootId:draft.itemId,expected:0,revision:2,enabled:true,startMs:Date.now()-60000,endMs:Date.now()+60000,requestKey:"open",reason:"qa"});
-  const mount=(idempotencyKey="garden-mount",patch:Record<string,unknown>={})=>executeTosLearningPasswordRequest(staging,{method:"POST",path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/execute",idempotencyKey,body:{...body,runningClassId,teachingContextKey:lesson.teachingContextKey,windowId:opened.id,version:4,...patch}},token);
+  const mount=(idempotencyKey="garden-mount",patch:Record<string,unknown>={})=>executeTosLearningPasswordRequest(staging,{method:"POST",path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/execute",idempotencyKey,body:{...body,runningClassId,teachingContextKey:lesson.teachingContextKey,windowId:opened.id,version:7,...patch}},token);
   expect((await mount()).status).toBe(200);
   expect((await mount()).status).toBe(200);
   expect((await mount("garden-stale")).status).toBe(409);
   expect((await mount("garden-mount",{reason:"changed"})).status).toBe(409);
   expect((await mount("garden-other-class",{runningClassId:createCanonicalId()})).status).toBe(403);
   const replaceBody={centerId,runningClassId,teachingContextKey:lesson.teachingContextKey,windowId:opened.id,
-    version:5,worldVersion:1,kind:"replace",seed:createCanonicalId(),slot:"1.1",revision:1,reason:"QA"};
+    version:8,worldVersion:1,kind:"replace",seed:createCanonicalId(),slot:"1.1",revision:1,reason:"QA"};
   const replace=await executeTosLearningPasswordRequest(staging,{method:"POST",
     path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/execute",
     idempotencyKey:"garden-no-loss-confirmation",body:replaceBody},token);
@@ -149,8 +161,21 @@ it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in on
   vi.setSystemTime(activeTime);
   expect((await mount()).status).toBe(200);
   expect(await db.prepare("SELECT quantity FROM pinoria_garden_inventory WHERE self_id=? AND item_id=?").bind(selfId,pot).first()).toMatchObject({quantity:1});
+  const act=(version:number,kind:string,details:Record<string,unknown>)=>executeTosLearningPasswordRequest(staging,{
+    method:"POST",path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/execute",
+    idempotencyKey:"garden-"+kind,body:{centerId,runningClassId,teachingContextKey:lesson.teachingContextKey,
+      windowId:opened.id,worldVersion:1,version,kind,reason:"QA",...details}},token);
+  expect((await act(8,"formation",{expectedFormation:0,desired:[{lane:1,expertId:expert}]})).status).toBe(200);
+  expect((await act(9,"plant",{slot:"1.1",seed,revision:1})).status).toBe(200);
+  expect((await act(10,"swap",{slot:"1.1",to:"1.2"})).status).toBe(200);
+  expect((await act(11,"replace",{slot:"1.2",seed,revision:1,confirmLoss:true})).status).toBe(200);
+  vi.setSystemTime(activeTime+2000);
+  const harvest=()=>act(12,"harvest",{slot:"1.2"});
+  expect((await harvest()).status).toBe(200);
+  expect((await harvest()).status).toBe(200);
+  expect(await db.prepare("SELECT quantity FROM pinoria_garden_inventory WHERE self_id=? AND item_id=?").bind(selfId,crop).first()).toMatchObject({quantity:2});
   await db.prepare("DELETE FROM access_role_permissions WHERE role_id=?").bind(gardenRole).run();
   await expect(access.authorizeGardenPaActor(principal,center,proof)).rejects.toMatchObject({httpStatus:403});
   expect((await mount()).status).toBe(403);
-  expect(await db.prepare("SELECT count(*) AS n FROM pinoria_garden_actions WHERE actor_id=? AND self_id=? AND world_id=?").bind(userId,selfId,instance).first()).toMatchObject({n:1});
+  expect(await db.prepare("SELECT count(*) AS n FROM pinoria_garden_actions WHERE actor_id=? AND self_id=? AND world_id=?").bind(userId,selfId,instance).first()).toMatchObject({n:6});
 });
