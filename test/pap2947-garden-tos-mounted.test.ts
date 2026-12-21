@@ -142,6 +142,12 @@ it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in on
   await ho.write({action:"publish",itemId:draft.itemId,expected:1,requestKey:"pub",reason:"qa"});
   const ops=gardenActivities(db,fixture,()=>Promise.resolve({surface:"BO",role:"Manager",actorId:userId,centerId} as const));
   const opened=await ops.change({rootId:draft.itemId,expected:0,revision:2,enabled:true,startMs:Date.now()-60000,endMs:Date.now()+60000,requestKey:"open",reason:"qa"});
+  const fromRoster=(profile:string,selectedCenter:string=centerId)=>executeTosLearningPasswordRequest(staging,{
+    method:"POST",path:"pinoria/garden/students/"+profile+"/snapshot",
+    body:{centerId:selectedCenter,runningClassId,teachingContextKey:lesson.teachingContextKey}},token);
+  expect(await fromRoster(student)).toMatchObject({status:200,body:{data:{selfId,worldInstanceId:instance,version:7}}});
+  expect((await fromRoster(student,other)).status).toBe(403);
+  expect((await fromRoster(createCanonicalId())).status).toBe(403);
   const snapshot=(classId:string=runningClassId)=>executeTosLearningPasswordRequest(staging,{
     method:"POST",path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/snapshot",
     body:{centerId,runningClassId:classId,teachingContextKey:lesson.teachingContextKey}},token);
@@ -162,6 +168,7 @@ it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in on
   // The class shift is still active at the exclusive end of the BO window.
   const activeTime=Date.now();
   vi.setSystemTime(activeTime+60000);
+  expect((await fromRoster(student)).status).toBe(403);
   expect((await mount()).status).toBe(403);
   expect((await snapshot()).status).toBe(403);
   vi.setSystemTime(activeTime);
