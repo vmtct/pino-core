@@ -43,7 +43,7 @@ const write=(db,opts={})=>{
 const v=db=>db.prepare("SELECT version FROM pinoria_garden_instances WHERE world_instance_id=?").get(instance)?.version;
 const qty=(db,item)=>db.prepare("SELECT quantity FROM pinoria_garden_inventory WHERE self_id=? AND item_id=?").get(self,item)?.quantity;
 import {executeGardenLifecycle as execute} from "../src/modules/pinoria/application/pinoria-garden-lifecycle.ts";
-test("B2.2 D1 batch: PA window, capacity, lock, swap, replace, final yield, replay and rollback",async()=>{
+test("B2.2 D1 batch: PA window, capacity, lock, swap, replace, final yield, replay and rollback",async t=>{
  const {resolveAvatarWorldLearner}=await import("../src/modules/pinoria/application/world-avatar-learner-eligibility.ts");
  const db=setup();
  db.exec(`ALTER TABLE pinoria_selfs ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
@@ -134,7 +134,39 @@ test("B2.2 D1 batch: PA window, capacity, lock, swap, replace, final yield, repl
   await assert.rejects(pa(paRequest({...first,kind},"deny")),/Invalid garden/);
  }
  await assert.rejects(pa(paRequest({...first,role:"PA"},"body-role")),/Invalid garden/);
- const planted=await pa(planting);
+ // PAP-2947 TOS PA Execution: use the password route adapter and real SQLite shift and Garden queries.
+ const {dispatchGardenPasswordRequest}=await import("../src/transport/tos/pinoria-garden-execution.ts");
+ const {SessionFreeClassroomTodayService}=await import("../src/modules/participation/application/session-free-classroom-today-service.ts");
+ const runningClassId=id(96),staffMemberId=id(97),teachingContextKey="garden-lesson";
+ db.exec(`ALTER TABLE centers ADD COLUMN time_zone TEXT DEFAULT 'Asia/Ho_Chi_Minh';
+ CREATE TABLE workforce_shift_templates(id,start_local_time,end_local_time);
+ CREATE TABLE workforce_shift_assignments(id,shift_template_id,staff_member_id,center_id,work_date,status,effective_start_local,effective_end_local);
+ CREATE TABLE workforce_running_class_responsibilities(shift_assignment_id,running_class_id,status,role_type);
+ INSERT INTO workforce_shift_templates VALUES(1,'06:00','09:00');`);
+ db.prepare("INSERT INTO workforce_shift_assignments VALUES(2,1,?,?,'1970-01-01','ACTIVE',NULL,NULL)").run(staffMemberId,center);
+ db.prepare("INSERT INTO workforce_running_class_responsibilities VALUES(2,?,'ACTIVE','TEACHING_ASSISTANT')").run(runningClassId);
+ const localDate="1970-01-01";
+ const projection=t.mock.method(SessionFreeClassroomTodayService.prototype,"projectDay",async()=>({
+  centerId:center,localDate,occurrences:[{runningClassId,teachingContextKey,
+   occurrence:{status:"PROJECTED",runningClassId,centerId:center,localDate,pathProgramId:id(98),
+    utcInterval:{startsAt:new Date(0).toISOString(),endsAt:new Date(60000).toISOString()}},
+   roster:[{studentProfileId:learner,status:"CANDIDATE"}]}]
+ }));
+ const gardenAccess={authorizeGardenPaActor:async()=>{},getAuthorizedCenterScope:async()=>({global:false,centerIds:[center]}),
+  authorize:async(_,key,scope)=>{assert.equal(key,"session.roster.view");assert.equal(scope.runningClassId,runningClassId);}};
+ const submit=()=>dispatchGardenPasswordRequest(d1,context,gardenAccess,{...principal,staffMemberId},{active:true,staffMemberId},
+  {method:"POST",path:planting.path,idempotencyKey:planting.idempotencyKey,body:{...planting.body,centerId:center,runningClassId,teachingContextKey}});
+ t.mock.timers.enable({apis:["Date"],now:time});
+ const planted=await submit();
+ assert.equal(planted.status,200);
+ const savedVersion=v(db), savedSeeds=qty(db,seed);
+ assert.deepEqual(await submit(),planted);
+ db.exec("UPDATE workforce_running_class_responsibilities SET status='CANCELLED'");
+ await assert.rejects(submit(),{httpStatus:403});
+ assert.equal(v(db),savedVersion);
+ assert.equal(qty(db,seed),savedSeeds);
+ projection.mock.restore();
+ t.mock.timers.reset();
  const afterPlant={version:v(db),seeds:qty(db,seed)};
  // A receipt must not bypass current PA assignment or leak across actors/surfaces.
  for(const override of [{assigned:false},{actorId:id(999)},{surface:"BO"},{centerId:otherCenter},{selfId:otherSelf}]){
