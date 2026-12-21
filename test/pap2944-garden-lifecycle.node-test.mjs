@@ -211,3 +211,20 @@ test("PAP-2947 TOS PA Execution requires active staff, PA and Garden grants in t
  await assert.rejects(check([pa,garden],{...proof,staffMemberId:id(91)}),{httpStatus:403});
  await assert.rejects(check([pa,garden],proof,false),{httpStatus:403});
 });
+
+test("PAP-2947 TOS PA Execution binds learner to current Center, class, context and time",async()=>{
+ const {matchesGardenRoster}=await import("../src/transport/tos/pinoria-garden-classroom.ts");
+ const target={centerId:center,runningClassId:id(95),teachingContextKey:"lesson",selfId:self};
+ const localDate="2026-12-20", instant=Date.parse(now);
+ const occurrence={...target,localDate,status:"PROJECTED",utcInterval:{startsAt:now,endsAt:new Date(instant+60000).toISOString()}};
+ const row={studentProfileId:learner,status:"CANDIDATE"};
+ const item={...target,occurrence,roster:[row]};
+ const check=(patch={},at=instant)=>matchesGardenRoster({...item,...patch},target,learner,localDate,at);
+ assert.equal(check(),true);
+ for(const at of [instant-1,instant+60000])assert.equal(check({},at),false);
+ for(const patch of [{centerId:otherCenter},{runningClassId:id(96)},{status:"EXCLUDED"},{utcInterval:null},{localDate:"2026-12-19"}])
+  assert.equal(check({occurrence:{...occurrence,...patch}}),false);
+ for(const roster of [[],[row,row],[{...row,status:"CONFLICT"}],[{...row,studentProfileId:id(99)}]])
+  assert.equal(check({roster}),false);
+ assert.equal(check({teachingContextKey:"other"}),false);
+});
