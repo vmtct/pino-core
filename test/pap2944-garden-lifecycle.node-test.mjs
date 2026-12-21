@@ -135,7 +135,14 @@ test("B2.2 D1 batch: PA window, capacity, lock, swap, replace, final yield, repl
  }
  await assert.rejects(pa(paRequest({...first,role:"PA"},"body-role")),/Invalid garden/);
  const planted=await pa(planting);
+ const afterPlant={version:v(db),seeds:qty(db,seed)};
+ // A receipt must not bypass current PA assignment or leak across actors/surfaces.
+ for(const override of [{assigned:false},{actorId:id(999)},{surface:"BO"},{centerId:otherCenter},{selfId:otherSelf}]){
+  await assert.rejects(pa(planting,override),/unavailable/);
+  assert.deepEqual({version:v(db),seeds:qty(db,seed)},afterPlant);
+ }
  assert.deepEqual(await pa(planting),planted);
+ assert.deepEqual({version:v(db),seeds:qty(db,seed)},afterPlant);
  await assert.rejects(pa(planting,{assigned:false}),/unavailable/);
  assert.equal(qty(db,seed),0);
  const state=()=>JSON.parse(db.prepare("SELECT state FROM pinoria_garden_actions ORDER BY expected DESC LIMIT 1").get().state).plants;
