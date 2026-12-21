@@ -1,3 +1,4 @@
+import {activeGardenShift} from "../src/transport/tos/pinoria-garden-classroom";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {env} from "cloudflare:test";
 import {it,expect} from "vitest";
@@ -42,6 +43,30 @@ it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in on
   const submit=(centerId:string)=>executeTosLearningPasswordRequest(staging,{method:"POST",path,idempotencyKey:"garden-qa",body:{...body,centerId}},token);
   expect((await submit(other)).status).toBe(403);
   expect((await submit(center)).status).toBe(403);
+  const centerId=center, staffId=staffMemberId, at=now, workDate="2026-10-13";
+  const pathId=createCanonicalId<"path_program">(), spaceA=createCanonicalId<"learning_space">();
+  const runningClassId=createCanonicalId<"running_class">(), templateId=createCanonicalId<"shift_template">();
+  const assignmentId=createCanonicalId<"shift_assignment">(), responsibilityId=createCanonicalId<"running_class_responsibility">();
+  const code=createCanonicalId().slice(-8);
+  await db.batch([
+    db.prepare(`INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,?,?,'ACTIVE',?,?,1)`)
+      .bind(pathId, `garden-${code}`, `Garden ${code}`, at, at),
+    db.prepare(`INSERT INTO learning_spaces(id,center_id,code,display_name,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,'Garden A',6,8,'ACTIVE',1,?,?)`)
+      .bind(spaceA, centerId, `a-${code}`, at, at),
+    db.prepare(`INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,?,?,2,'18:00','19:30','FIXED_COHORT',90,6,8,'ACTIVE',1,?,?)`)
+      .bind(runningClassId, centerId, pathId, spaceA, `Garden ${code}`, at, at),
+    db.prepare(`INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,'Garden Shift','17:30','21:00','ACTIVE',?,?)`)
+      .bind(templateId, centerId, `shift-${code}`, at, at),
+  ]);
+  await db.prepare(`INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,time_basis,coverage_mode,effective_start_local,effective_end_local,coverage_source_json,coverage_decided_by_user_id,coverage_decided_at,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,'SHIFT_TEMPLATE','FULL_SHIFT',?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)`)
+    .bind(assignmentId, staffId, centerId, workDate, templateId, `${workDate}T17:30`, `${workDate}T21:00`, JSON.stringify({sourceType:'SHIFT_TEMPLATE',shiftTemplateId:templateId}), userId, at, userId, at, at, at).run();
+  await db.prepare(`INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,'TEACHING_ASSISTANT',?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`)
+    .bind(responsibilityId, assignmentId, runningClassId, userId, at, at, at).run();
+  const target={centerId,runningClassId,selfId:createCanonicalId<"pinoria_self">(),teachingContextKey:"qa-class"};
+  const shift=(hour:string)=>activeGardenShift(db,target,staffId,workDate,workDate+"T"+hour);
+  expect(await shift("18:30")).toBe("TEACHING_ASSISTANT");
+  expect(await shift("21:00")).toBeNull();
+  expect(await activeGardenShift(db,{...target,centerId:other},staffId,workDate,workDate+"T18:30")).toBeNull();
   await db.prepare("DELETE FROM access_role_permissions WHERE role_id=?").bind(gardenRole).run();
   await expect(access.authorizeGardenPaActor(principal,center,proof)).rejects.toMatchObject({httpStatus:403});
   expect((await submit(center)).status).toBe(403);
