@@ -130,8 +130,23 @@ it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in on
   await ho.write({action:"publish",itemId:draft.itemId,expected:1,requestKey:"pub",reason:"qa"});
   const ops=gardenActivities(db,fixture,()=>Promise.resolve({surface:"BO",role:"Manager",actorId:userId,centerId} as const));
   const opened=await ops.change({rootId:draft.itemId,expected:0,revision:2,enabled:true,startMs:Date.now()-60000,endMs:Date.now()+60000,requestKey:"open",reason:"qa"});
-  const mount=()=>executeTosLearningPasswordRequest(staging,{method:"POST",path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/execute",idempotencyKey:"garden-mount",body:{...body,runningClassId,teachingContextKey:lesson.teachingContextKey,windowId:opened.id,version:4}},token);
+  const mount=(idempotencyKey="garden-mount",patch:Record<string,unknown>={})=>executeTosLearningPasswordRequest(staging,{method:"POST",path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/execute",idempotencyKey,body:{...body,runningClassId,teachingContextKey:lesson.teachingContextKey,windowId:opened.id,version:4,...patch}},token);
   expect((await mount()).status).toBe(200);
+  expect((await mount()).status).toBe(200);
+  expect((await mount("garden-stale")).status).toBe(409);
+  expect((await mount("garden-mount",{reason:"changed"})).status).toBe(409);
+  expect((await mount("garden-other-class",{runningClassId:createCanonicalId()})).status).toBe(403);
+  const replaceBody={centerId,runningClassId,teachingContextKey:lesson.teachingContextKey,windowId:opened.id,
+    version:5,worldVersion:1,kind:"replace",seed:createCanonicalId(),slot:"1.1",revision:1,reason:"QA"};
+  const replace=await executeTosLearningPasswordRequest(staging,{method:"POST",
+    path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/execute",
+    idempotencyKey:"garden-no-loss-confirmation",body:replaceBody},token);
+  expect(replace.status).toBe(400);
+  // The class shift is still active at the exclusive end of the BO window.
+  const activeTime=Date.now();
+  vi.setSystemTime(activeTime+60000);
+  expect((await mount()).status).toBe(403);
+  vi.setSystemTime(activeTime);
   expect((await mount()).status).toBe(200);
   expect(await db.prepare("SELECT quantity FROM pinoria_garden_inventory WHERE self_id=? AND item_id=?").bind(selfId,pot).first()).toMatchObject({quantity:1});
   await db.prepare("DELETE FROM access_role_permissions WHERE role_id=?").bind(gardenRole).run();
