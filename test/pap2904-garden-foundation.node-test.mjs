@@ -56,6 +56,23 @@ test("M2.1A requires eligible current LIVE World/Center/Self, initializes once",
  assert.equal(count(db,"pinoria_garden_commands"),1);
  db.close();
 });
+test("B2.3 unlocks four lanes and twenty independent planting slots in sparse order",()=>{
+ const db=setup();
+ try {
+  write(db);
+  const expected=[];
+  for(const lane of [3,1,4,2]){
+   for(const slot of [0,5,2,4,1,3]){
+    const version=expected.length+1;
+    write(db,{n:100+version,kind:"UNLOCK",v:version,lane,slot});
+    expected.push(lane*10+slot);
+    const actual=db.prepare("SELECT lane*10+slot AS position FROM pinoria_garden_capacity WHERE world_instance_id=? ORDER BY lane,slot").all(instance);
+    assert.deepEqual(actual.map(row=>row.position),[...expected].sort((a,b)=>a-b));
+    assert.equal(v(db),version+1);
+   }
+  }
+ } finally {db.close();}
+});
 test("capacity is bounded, lane-first, union-only; failed command rolls back receipt and version",()=>{
  const db=setup();write(db);
  assert.throws(()=>write(db,{n:101,kind:"UNLOCK",v:1,lane:1,slot:1}),/GARDEN_LANE_LOCKED/);
