@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { readSyntheticWebsiteRuntime, type SyntheticWebsiteRuntimeEnv } from "../src/transport/acquisition/synthetic-website-runtime";
+import { projectSyntheticWebsiteWebPolicy, readSyntheticWebsiteRuntime, type SyntheticWebsiteRuntimeEnv } from "../src/transport/acquisition/synthetic-website-runtime";
 const policy={consentVersion:"qa-v1",rateKey:"qa-service",contacts:[{phone:"0900000001",names:["Synthetic PAP2424"]}],favoriteRefs:{acrylic:["qa-art"],piano:[]}};
 const env:SyntheticWebsiteRuntimeEnv={APP_ENV:"staging",WEBSITE_SYNTHETIC_ENABLED:"true",
   WEBSITE_SYNTHETIC_CAPABILITY:"fixture-only-capability-".repeat(2),WEBSITE_SYNTHETIC_POLICY_JSON:JSON.stringify(policy),
@@ -25,5 +25,28 @@ it("PAP-2424 rejects empty, noncanonical, duplicate or non-synthetic grants and 
     {contacts:[{phone:"0900000001",names:["Synthetic QA","Synthetic QA"]}]},
     {rateKey:"0900 000 001"},{favoriteRefs:{acrylic:["a","a"],piano:[]}},{unknown:true},{consentVersion:""}]) {
     expect(readSyntheticWebsiteRuntime({...env,WEBSITE_SYNTHETIC_POLICY_JSON:JSON.stringify({...policy,...changed})})).toBeNull();
+  }
+});
+
+it("PAP-2424 projects only the consent version and allowed favorites into the Web mapper", () => {
+  const projected = projectSyntheticWebsiteWebPolicy(JSON.stringify(policy));
+  expect(projected).toBe(JSON.stringify({
+    consentVersion: policy.consentVersion,
+    favoriteRefs: policy.favoriteRefs,
+  }));
+  expect(projected).not.toContain(policy.contacts[0]?.phone);
+  expect(projected).not.toContain(policy.rateKey);
+});
+
+it("PAP-2424 rejects invalid Core grants or values beyond the Web mapper limits", () => {
+  const countOverflow = Array.from({ length: 21 }, (_, i) => "ref-" + i);
+  const encodedOverflow = Array.from({ length: 20 }, (_, i) =>
+    String.fromCharCode(92).repeat(155) + i.toString());
+  for (const changed of [
+    { contacts: [] },
+    { favoriteRefs: { acrylic: countOverflow, piano: [] } },
+    { favoriteRefs: { acrylic: encodedOverflow, piano: encodedOverflow } },
+  ]) {
+    expect(projectSyntheticWebsiteWebPolicy(JSON.stringify({ ...policy, ...changed }))).toBeNull();
   }
 });
