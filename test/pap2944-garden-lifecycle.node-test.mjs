@@ -28,7 +28,7 @@ function setup() {
   db.prepare("INSERT INTO student_profile_identity_view VALUES(?,?,'ACTIVE')").run(learner,person);
   db.exec(migration);
   db.prepare("INSERT INTO pinoria_garden_templates VALUES(?,1,'ACTIVE','GARDEN-4X5','{}',?,?)").run(world,actor,now);
-  for(const [item,key,kind,policy] of [[seed,"SEED-B01","SEED","QUANTITY"],[pot,"POT-01","POT","QUANTITY"],[id(70),"EX-01","EXPERT","UNIQUE"]]) {
+  for(const [item,key,kind,policy] of [[seed,"SEED-B01","SEED","QUANTITY"],[pot,"POT-01","POT","QUANTITY"],[id(92),"POT-02","POT","QUANTITY"],[id(70),"EX-01","EXPERT","UNIQUE"]]) {
     db.prepare("INSERT INTO pinoria_garden_items VALUES(?,?,?,?)").run(item,key,kind,policy);
     db.prepare("INSERT INTO pinoria_garden_item_revisions VALUES(?,1,?,'{}',?,?)").run(item,key,actor,now);
     db.prepare("INSERT INTO pinoria_garden_item_heads VALUES(?,1,1)").run(item);
@@ -122,10 +122,31 @@ test("B2.2 D1 batch: PA window, capacity, lock, swap, replace, final yield, repl
  assert.deepEqual(await pa(mount),mounted);
  assert.equal(qty(db,pot),1);
  assert.deepEqual((await dispatch(learnerRequest)).body.data.pots["1.1"],{itemId:pot,revision:1});
+ // PAP-2947 TOS PA Execution: exchange both inventory balances and the slot atomically.
+ const secondPot=id(92);
+ await dispatch({...grant,idempotencyKey:"pot-two-bo",body:{...grant.body,expectedVersion:v(db),itemId:secondPot,quantity:1}});
+ const exchange=paRequest({...equipPot,potId:secondPot},"pot-exchange");
+ const balances=()=>[qty(db,pot),qty(db,secondPot)];
+ const beforeExchange=v(db);
+ db.exec("CREATE TRIGGER fail_pot_audit BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT,'POT_AUDIT_FAILURE'); END;");
+ await assert.rejects(pa(exchange),/POT_AUDIT_FAILURE/);
+ db.exec("DROP TRIGGER fail_pot_audit");
+ assert.equal(v(db),beforeExchange);
+ assert.deepEqual(balances(),[1,1]);
+ assert.equal((await dispatch(learnerRequest)).body.data.pots["1.1"].itemId,pot);
+ const exchanged=await pa(exchange);
+ assert.equal(exchanged.status,200);
+ assert.deepEqual(await pa(exchange),exchanged);
+ assert.equal(v(db),beforeExchange+1);
+ assert.deepEqual(balances(),[2,0]);
+ assert.deepEqual((await dispatch(learnerRequest)).body.data.pots,{"1.1":{itemId:secondPot,revision:1}});
+ await assert.rejects(pa(paRequest({...equipPot,potId:secondPot,slot:"1.2"},"pot-exhausted")),{httpStatus:409});
+ assert.equal(v(db),beforeExchange+1);
+ assert.deepEqual(balances(),[2,0]);
  const remove=paRequest({...equipPot,potId:null,revision:null},"pot-remove");
  const removed=await pa(remove);
  assert.deepEqual(await pa(remove),removed);
- assert.equal(qty(db,pot),2);
+ assert.deepEqual(balances(),[2,1]);
  assert.deepEqual((await dispatch(learnerRequest)).body.data.pots,{});
  const expert=id(70);
  db.prepare("INSERT INTO pinoria_garden_item_revisions VALUES(?,2,?,?,?,?)").run(expert,"Expert",JSON.stringify({levelCosts:[1,2]}),actor,now);
