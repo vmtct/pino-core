@@ -155,7 +155,7 @@ it("PAP-2947 TOS PA Execution Center "+assignedCenterLabel+" rechecks Center, as
   const snapshot=(classId:string=runningClassId)=>executeTosLearningPasswordRequest(staging,{
     method:"POST",path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/snapshot",
     body:{centerId,runningClassId:classId,teachingContextKey:lesson.teachingContextKey}},token);
-  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:7,seeds:[{itemId:seed,name:"SEED",quantity:2,revision:1}],placements:[],windows:[{windowId:opened.id}]}}});
+  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:7,emptySlots:["1.1","1.2"],seeds:[{itemId:seed,name:"SEED",quantity:2,revision:1}],placements:[],windows:[{windowId:opened.id}]}}});
   expect((await snapshot(createCanonicalId())).status).toBe(403);
   const mount=(idempotencyKey="garden-mount",patch:Record<string,unknown>={})=>executeTosLearningPasswordRequest(staging,{method:"POST",path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/execute",idempotencyKey,body:{...body,runningClassId,teachingContextKey:lesson.teachingContextKey,windowId:opened.id,version:7,...patch}},token);
   expect((await mount()).status).toBe(200);
@@ -185,7 +185,7 @@ it("PAP-2947 TOS PA Execution Center "+assignedCenterLabel+" rechecks Center, as
   expect((await act(8,"formation",{expectedFormation:0,desired:[{lane:1,expertId:expert}]})).status).toBe(200);
   expect((await act(9,"plant",{slot:"1.1",seed,revision:1})).status).toBe(200);
   expect((await act(10,"swap",{slot:"1.1",to:"1.2"})).status).toBe(200);
-  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:11,seeds:[{itemId:seed,quantity:1}],placements:[{slot:"1.2",seed,canHarvest:false}]}}});
+  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:11,emptySlots:["1.1"],seeds:[{itemId:seed,quantity:1}],placements:[{slot:"1.2",seed,canHarvest:false}]}}});
   expect((await act(11,"replace",{slot:"1.2",seed,revision:1,confirmLoss:true})).status).toBe(200);
   vi.setSystemTime(activeTime+2000);
   expect(await snapshot()).toMatchObject({status:200,body:{data:{version:12,placements:[{slot:"1.2",canHarvest:true}]}}});
@@ -193,7 +193,7 @@ it("PAP-2947 TOS PA Execution Center "+assignedCenterLabel+" rechecks Center, as
   expect((await harvest()).status).toBe(200);
   expect((await harvest()).status).toBe(200);
   expect(await db.prepare("SELECT quantity FROM pinoria_garden_inventory WHERE self_id=? AND item_id=?").bind(selfId,crop).first()).toMatchObject({quantity:2});
-  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:13,seeds:[],placements:[]}}});
+  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:13,emptySlots:["1.1","1.2"],seeds:[],placements:[]}}});
   await db.prepare("DELETE FROM access_role_permissions WHERE role_id=?").bind(gardenRole).run();
   expect((await snapshot()).status).toBe(403);
   await expect(access.authorizeGardenPaActor(principal,center,proof)).rejects.toMatchObject({httpStatus:403});
