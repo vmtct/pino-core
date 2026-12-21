@@ -103,6 +103,17 @@ export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestCon
   const now=Date.now();
   const rows=await db.prepare(`SELECT g.version,i.version AS worldVersion,w.id AS windowId,
     json_extract(r.config,'$.actions') AS actions,
+    (SELECT json_group_array(lane) FROM pinoria_garden_capacity
+     WHERE world_instance_id=i.id AND slot=0) AS lanes,
+    (SELECT json_group_array(json_object('id',inv.item_id,'name',rev.display_name))
+     FROM pinoria_garden_inventory inv
+     JOIN pinoria_garden_items d ON d.id=inv.item_id AND d.kind='EXPERT'
+     JOIN pinoria_garden_expert_credits e ON e.self_id=inv.self_id AND e.item_id=inv.item_id
+     JOIN pinoria_garden_item_heads h ON h.item_id=inv.item_id AND h.enabled=1
+     JOIN pinoria_garden_item_revisions rev ON rev.item_id=h.item_id AND rev.revision=h.revision
+     WHERE inv.self_id=g.self_id AND inv.quantity=1) AS experts,
+    (SELECT json_extract(state,'$.formation') FROM pinoria_garden_actions
+     WHERE world_id=i.id AND self_id=g.self_id ORDER BY expected DESC LIMIT 1) AS formation,
     (SELECT json_group_array(lane||'.'||slot) FROM pinoria_garden_capacity
       WHERE world_instance_id=i.id AND slot>0) AS slots,
     (SELECT json_group_array(json_object('itemId',inv.item_id,'name',rev.display_name,
@@ -132,7 +143,7 @@ export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestCon
     AND EXISTS(SELECT 1 FROM pinoria_garden_published_roots p WHERE p.root_id=w.root_id AND p.kind='ACTIVITY')
     AND NOT EXISTS(SELECT 1 FROM pinoria_garden_windows n WHERE n.center_id=w.center_id AND n.root_id=w.root_id AND n.version>w.version)
     ORDER BY w.id`).bind(selfId,centerId,centerId,world,student,student,selfId,now,now)
-    .all<{version:number;worldVersion:number;windowId:string;potStock:string;pots:string|null;slots:string;actions:string;seeds:string;plants:string|null}>();
+    .all<{version:number;worldVersion:number;windowId:string;lanes:string;experts:string;formation:string|null;potStock:string;pots:string|null;slots:string;actions:string;seeds:string;plants:string|null}>();
   const first=rows.results[0];
   if(!first)denied();
   const plants=JSON.parse(first.plants??"{}") as Record<string,{id:string;seed:string;locked:boolean;ready:number;lifecycle:string}>;
@@ -141,13 +152,18 @@ export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestCon
   const harvestAllowed=windows.some(w=>w.actions.includes("harvest"));
   const placements=Object.entries(plants).map(([slot,p])=>({slot,id:p.id,seed:p.seed,locked:p.locked,ready:p.ready,
     canHarvest:harvestAllowed&&!p.locked&&p.lifecycle==="single"&&now>=p.ready}));
+  const team=windows.some(w=>w.actions.includes("formation"))?{
+    unlocked:(JSON.parse(first.lanes) as number[]).sort((a,b)=>a-b),
+    experts:JSON.parse(first.experts) as {id:string;name:string}[],
+    formation:first.formation?JSON.parse(first.formation) as {version:number;lanes:{lane:number;expertId:string;level:number}[]}:{version:0,lanes:[]}
+  }:null;
   const potAllowed=windows.some(w=>w.actions.includes("pot"));
   const potStock=potAllowed?JSON.parse(first.potStock) as {itemId:string;name:string;quantity:number;revision:number}[]:[];
   const pots=potAllowed?JSON.parse(first.pots??"{}") as Record<string,{itemId:string;revision:number}>:{};
   const emptySlots=(JSON.parse(first.slots) as string[]).filter(slot=>!plants[slot]).sort();
   const seeds=windows.some(w=>w.actions.includes("plant")||w.actions.includes("replace"))?
     JSON.parse(first.seeds) as {itemId:string;name:string;quantity:number;revision:number}[]:[];
-  return {status:200,body:{data:{potStock,pots,emptySlots,seeds,selfId,worldInstanceId:world,version:first.version,worldVersion:first.worldVersion,windows,placements}}};
+  return {status:200,body:{data:{team,potStock,pots,emptySlots,seeds,selfId,worldInstanceId:world,version:first.version,worldVersion:first.worldVersion,windows,placements}}};
  }
  return dispatchPaGarden(db,ctx,principal,{...request,resource:{centerId},body},async(user,scope)=>{
   const duty=await gardenClassResponsibility(db,access,user,proof,{
