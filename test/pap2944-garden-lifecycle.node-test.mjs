@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+
+const id = n => "019a0000-0000-7000-8000-" + String(n).padStart(12,"0");
+const [world, instance, self, person, learner, center, actor, seed, pot, otherCenter, otherSelf] = Array.from({length:11}, (_,i)=>id(i+1));
+const now = "2026-12-20T01:20:00.000Z";
+const migration = readFileSync(new URL("../migrations/0232_pinoria_garden_manual_foundation.sql", import.meta.url), "utf8");
+function setup() {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`PRAGMA foreign_keys=ON;
+    CREATE TABLE pinoria_worlds(id TEXT PRIMARY KEY);
+    CREATE TABLE pinoria_world_instances(id TEXT PRIMARY KEY,world_id TEXT,student_profile_id TEXT,status TEXT,version INTEGER);
+    CREATE TABLE pinoria_selfs(id TEXT PRIMARY KEY,person_id TEXT,status TEXT);
+    CREATE TABLE access_users(id TEXT PRIMARY KEY);
+    CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);
+    CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT);
+    CREATE TABLE student_profile_identity_view(id TEXT PRIMARY KEY,person_id TEXT,status TEXT);
+  `);
+  db.prepare("INSERT INTO pinoria_worlds VALUES(?)").run(world);
+  db.prepare("INSERT INTO pinoria_world_instances VALUES(?,?,?,'LIVE',1)").run(instance,world,learner);
+  db.prepare("INSERT INTO pinoria_selfs VALUES(?,?,'ACTIVE')").run(self,person);
+  db.prepare("INSERT INTO pinoria_selfs VALUES(?,?,'ACTIVE')").run(otherSelf,id(30));
+  db.prepare("INSERT INTO access_users VALUES(?)").run(actor);
+  for(const c of [center,otherCenter]) db.prepare("INSERT INTO centers VALUES(?,'active')").run(c);
+  db.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(learner,center);
+  db.prepare("INSERT INTO student_profile_identity_view VALUES(?,?,'ACTIVE')").run(learner,person);
+  db.exec(migration);
+  db.prepare("INSERT INTO pinoria_garden_templates VALUES(?,1,'ACTIVE','GARDEN-4X5','{}',?,?)").run(world,actor,now);
+  for(const [item,key,kind,policy] of [[seed,"SEED-B01","SEED","QUANTITY"],[pot,"POT-01","POT","QUANTITY"],[id(70),"EX-01","EXPERT","UNIQUE"]]) {
+    db.prepare("INSERT INTO pinoria_garden_items VALUES(?,?,?,?)").run(item,key,kind,policy);
+    db.prepare("INSERT INTO pinoria_garden_item_revisions VALUES(?,1,?,'{}',?,?)").run(item,key,actor,now);
+    db.prepare("INSERT INTO pinoria_garden_item_heads VALUES(?,1,1)").run(item);
+  }
+  return db;
+}
+const write=(db,opts={})=>{
+  const o={n:100,kind:"INIT",v:0,worldVersion:1,item:null,itemRevision:null,quantity:null,lane:null,slot:null,centerId:center,selfId:self,key:null,...opts};
+  const key=o.key??o.n.toString(16).padStart(64,"0");
+  return db.prepare("INSERT INTO pinoria_garden_commands(id,world_instance_id,self_id,center_id,actor_user_id,kind,expected_version,world_version,item_id,item_revision,quantity,lane,slot,reason,key_hash,fingerprint,occurred_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(id(o.n),instance,o.selfId,o.centerId,actor,o.kind,o.v,o.worldVersion,o.item,o.itemRevision,o.quantity,o.lane,o.slot,"fixture",key,key,now);
+};
+const v=db=>db.prepare("SELECT version FROM pinoria_garden_instances WHERE world_instance_id=?").get(instance)?.version;
+const qty=(db,item)=>db.prepare("SELECT quantity FROM pinoria_garden_inventory WHERE self_id=? AND item_id=?").get(self,item)?.quantity;
+import {executeGardenLifecycle as execute} from "../src/modules/pinoria/application/pinoria-garden-lifecycle.ts";
+test("B2.2 D1 batch: PA window, capacity, lock, swap, replace, final yield, replay and rollback",async()=>{
+ const {resolveAvatarWorldLearner}=await import("../src/modules/pinoria/application/world-avatar-learner-eligibility.ts");
+ const db=setup();
+ db.exec(`ALTER TABLE pinoria_selfs ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+ ALTER TABLE student_center_affiliations ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+ CREATE TABLE pinoria_world_write_assertions(write_token TEXT PRIMARY KEY,subject_kind TEXT,subject_id TEXT,expected_version INTEGER CHECK(expected_version>0));
+ CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT,schema_version INTEGER);`);
+ const d1={
+  prepare(sql){return {bind(...args){return {sql,args,async first(){return db.prepare(sql).get(...args)??null},async all(){return {results:db.prepare(sql).all(...args)}}}}}},
+  async batch(stmts){db.exec("BEGIN");try{for(const s of stmts)db.prepare(s.sql).run(...s.args);db.exec("COMMIT");return []}catch(e){db.exec("ROLLBACK");throw e}}
+ };
+ const subject=await resolveAvatarWorldLearner(d1,self,center);
+ const context={requestId:id(61),environment:"staging",actor:{actorType:"user",actorId:actor,subject:"test"}};
+ db.exec(readFileSync(new URL("../migrations/0233_pinoria_garden_lifecycle.sql",import.meta.url),"utf8"));
+ write(db);
+ for(const slot of [0,1,2])write(db,{kind:"UNLOCK",n:200+slot,v:v(db),lane:1,slot});
+ const crop=id(80);
+ db.prepare("INSERT INTO pinoria_garden_items VALUES(?,?,?,?)").run(crop,"fruit","CROP","QUANTITY");
+ for(const item of [seed,id(81)]){
+  if(item!==seed)db.prepare("INSERT INTO pinoria_garden_items VALUES(?,?,?,?)").run(item,"root","SEED","QUANTITY");
+  const config={crop,units:2,lifecycle:item===seed?"recurring":"single",growthMs:10,firstDelayMs:0,intervalMs:10,maxCycles:3,nextPhaseKey:"ANCIENT"};
+  db.prepare("INSERT INTO pinoria_garden_item_revisions VALUES(?,2,?,?,?,?)").run(item,"test",JSON.stringify(config),actor,now);
+  db.prepare("INSERT OR REPLACE INTO pinoria_garden_item_heads VALUES(?,2,1)").run(item);
+  write(db,{kind:"GRANT",n:item===seed?300:301,v:v(db),item,itemRevision:2,quantity:1});
+ }
+ for(const file of ["0234_pinoria_garden_catalog","0235_pinoria_garden_roots","0236_pinoria_garden_activity","0237_pinoria_garden_formation"])
+  db.exec(readFileSync(new URL("../migrations/"+file+".sql",import.meta.url),"utf8"));
+ const {gardenCatalog}=await import("../src/modules/pinoria/application/pinoria-garden-catalog.ts");
+ const {gardenActivities}=await import("../src/modules/pinoria/application/pinoria-garden-activity.ts");
+ const ho=gardenCatalog(d1,context,async()=>({surface:"HO",role:"Founder",actorId:actor}),"roots");
+ const draft=await ho.write({action:"create",kind:"ACTIVITY",key:"class",name:"Class",config:{actions:["plant","replace","swap","harvest","formation"]},reason:"qa",requestKey:"draft"});
+ const ops=(centerId=center,role="Manager")=>gardenActivities(d1,context,async()=>({surface:"BO",role,actorId:actor,centerId}));
+ const open={rootId:draft.itemId,expected:0,revision:2,enabled:true,startMs:100,endMs:210,requestKey:"open",reason:"qa"};
+ await assert.rejects(ops().change(open),/ACTIVITY_REQUIRED/);
+ await ho.write({action:"publish",itemId:draft.itemId,expected:1,requestKey:"pub",reason:"qa"});
+ await assert.rejects(ops(center,"PA").change(open),/DENIED/);
+ const opened=await ops().change(open);
+ assert.deepEqual(await ops().change(open),opened);
+ assert.deepEqual(await ops(otherCenter).list(),[]);
+ assert.equal((await ops().list())[0].id,opened.id);
+ await assert.rejects(ops().change({...open,requestKey:"stale"}),/STALE_WINDOW/);
+ const {dispatchGardenOperations}=await import("../src/transport/bo/pinoria-garden-operations.ts");
+ const principal={userId:actor,externalProvider:"local_password"};
+ const activityRequest={method:"GET",path:"pinoria/garden/activities",resource:{centerId:center}};
+ const proof={role:"Manager",surface:"BO",centerId:center,actorId:actor};
+ const dispatch=(req,override={},enabled=true)=>dispatchGardenOperations(d1,context,principal,req,async()=>({...proof,...override}),enabled);
+ assert.equal(await dispatch(activityRequest,{},false),null);
+ await assert.rejects(dispatch(activityRequest,{role:"PA"}),/denied/);
+ await assert.rejects(dispatch({...activityRequest,resource:{centerId:otherCenter}}),/denied/);
+ assert.equal((await dispatch(activityRequest)).body.data[0].id,opened.id);
+ const learnerRequest={...activityRequest,path:"pinoria/garden/learners/"+self+"/worlds/"+instance};
+ const grant={...learnerRequest,method:"POST",idempotencyKey:"pot-bo",body:{kind:"GRANT",expectedVersion:v(db),worldVersion:1,itemId:pot,itemRevision:1,quantity:2,reason:"pilot"}};
+ await assert.rejects(dispatch({...grant,body:{...grant.body,centerId:otherCenter}}));
+ await assert.rejects(dispatch(grant,{role:"PA"}),/denied/);
+ const granted=await dispatch(grant);
+ assert.deepEqual(await dispatch(grant),granted);
+ assert.equal((await dispatch(learnerRequest)).body.data.inventory.find(i=>i.itemId===pot).quantity,2);
+ const openBody={...open};delete openBody.requestKey;
+ assert.deepEqual((await dispatch({...activityRequest,method:"POST",body:openBody,idempotencyKey:"open"})).body.data,opened);
+ await assert.rejects(dispatch({...activityRequest,method:"POST",body:{...openBody,endMs:999},idempotencyKey:"open"}),/Refresh Garden activity/);
+ let windowId=opened.id;
+ let time=100;
+ const run=(cmd,access={})=>execute(d1,context,subject,{world:instance,worldVersion:1,version:v(db),key:String(v(db)),reason:"pilot",...cmd},async()=>({surface:"TOS",role:"PA",selfId:self,centerId:center,actorId:actor,activity:true,windowId,...access}),()=>time);
+ const first={kind:"plant",slot:"1.1",seed,revision:2};
+ await assert.rejects(run(first,{activity:false}));
+ await assert.rejects(run({...first,slot:"1.3"}),/CAPACITY/);
+ assert.equal(qty(db,seed),1);
+ const {dispatchPaGarden}=await import("../src/transport/tos/pinoria-garden-execution.ts");
+ const paRequest=(cmd,key)=>({path:learnerRequest.path+"/execute",method:"POST",resource:{centerId:center},idempotencyKey:key,body:{...cmd,version:v(db),worldVersion:1,reason:"class",windowId}});
+ const pa=(req,override={},enabled=true)=>dispatchPaGarden(d1,context,principal,req,async(_,scope)=>({...scope,role:"PA",actorId:actor,surface:"TOS",assigned:true,...override}),enabled,()=>time);
+ const expert=id(70);
+ db.prepare("INSERT INTO pinoria_garden_item_revisions VALUES(?,2,?,?,?,?)").run(expert,"Expert",JSON.stringify({levelCosts:[1,2]}),actor,now);
+ db.prepare("UPDATE pinoria_garden_item_heads SET revision=2 WHERE item_id=?").run(expert);
+ const formation={kind:"formation",expectedFormation:0,desired:[{lane:1,expertId:expert}]};
+ await assert.rejects(pa(paRequest(formation,"unowned")));
+ write(db,{kind:"GRANT",n:401,v:v(db),item:expert,itemRevision:2,quantity:3});
+ const equip=paRequest(formation,"equip");
+ const saved=await pa(equip);
+ assert.deepEqual(await pa(equip),saved);
+ assert.equal((await dispatch(learnerRequest)).body.data.formation.lanes[0].level,1);
+ await assert.rejects(pa(paRequest(formation,"stale-formation")));
+ await assert.rejects(pa(paRequest({...formation,expectedFormation:1,desired:[{lane:1,expertId:expert,level:9}]},"forged-level")));
+ const planting=paRequest(first,"plant-pa");
+ assert.equal(await pa(planting,{},false),null);
+ for(const override of [{assigned:false},{role:"Staff"},{role:"Manager"},{centerId:otherCenter},{selfId:otherSelf},{windowId:id(88)},{world:id(89)},{kind:"swap"}]){
+  await assert.rejects(pa(planting,override),/unavailable/);
+ }
+ for(const kind of ["GRANT","lock","arrival","UNLOCK","replace"]){
+  await assert.rejects(pa(paRequest({...first,kind},"deny")),/Invalid garden/);
+ }
+ await assert.rejects(pa(paRequest({...first,role:"PA"},"body-role")),/Invalid garden/);
+ const planted=await pa(planting);
+ assert.deepEqual(await pa(planting),planted);
+ await assert.rejects(pa(planting,{assigned:false}),/unavailable/);
+ assert.equal(qty(db,seed),0);
+ const state=()=>JSON.parse(db.prepare("SELECT state FROM pinoria_garden_actions ORDER BY expected DESC LIMIT 1").get().state).plants;
+ const plant=state()["1.1"].id;
+ const {readGardenFoundation}=await import("../src/modules/pinoria/application/pinoria-garden-foundation-command-service.ts");
+ const view=await readGardenFoundation(d1,context,subject,instance,async()=>({surface:"BO",role:"Manager",centerId:center,actorId:actor}));
+ assert.equal(view.formation.version,1);assert.equal(view.placements["1.1"].id,plant);
+ const lock={kind:"lock",slot:"1.1",locked:true},bo={surface:"BO",role:"Manager"};
+ await assert.rejects(run(lock));await run(lock,bo);
+ const swap={kind:"swap",slot:"1.1",to:"1.2"};
+ await assert.rejects(run(swap));await run({...lock,locked:false},bo);await pa(paRequest(swap,"swap-pa"));
+ assert.equal(state()["1.2"].id,plant);
+ time=110;
+ const visit={kind:"arrival",visit:"trusted"},auth={surface:"PRESENCE",visit:"trusted",arrivalMs:110};
+ await assert.rejects(run(visit));
+ const receipt=await run(visit,auth);
+ assert.deepEqual(await run(visit,auth),receipt);assert.equal(qty(db,crop),2);
+ time=200;
+ const replace={...first,slot:"1.2",kind:"replace",confirmLoss:true};
+ await assert.rejects(run(replace));assert.equal(qty(db,crop),2);assert.equal(state()["1.2"].id,plant);
+ await pa(paRequest({...replace,seed:id(81)},"replace-pa"));
+ assert.equal(qty(db,crop),6);assert.notEqual(state()["1.2"].id,plant);
+ const harvest={kind:"harvest",slot:"1.2"};
+ await assert.rejects(run(harvest));time=210;
+ await assert.rejects(run(harvest),/ACTIVITY_DENIED/);
+ const another=await ops(otherCenter).change({...open,endMs:null,requestKey:"other"});
+ await assert.rejects(run(harvest,{windowId:another.id}),/ACTIVITY_DENIED/);
+ windowId=(await ops().change({...open,expected:1,endMs:null,requestKey:"renew"})).id;
+ await ops().change({rootId:draft.itemId,revision:2,expected:2,enabled:false,reason:"stop",requestKey:"stop"});
+ await assert.rejects(run(harvest),/ACTIVITY_DENIED/);
+ assert.equal(qty(db,crop),6);
+ windowId=(await ops().change({...open,expected:3,endMs:null,requestKey:"resume"})).id;
+ await pa(paRequest(harvest,"harvest-pa"));
+ assert.equal(qty(db,crop),8);assert.deepEqual(state(),{});
+ await assert.rejects(run(harvest));db.close();
+});
