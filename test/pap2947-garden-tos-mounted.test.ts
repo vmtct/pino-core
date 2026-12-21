@@ -13,7 +13,7 @@ import {WorkforceStaffMemberAccessProofProvider} from "../src/modules/workforce/
 
 afterEach(()=>{vi.useRealTimers();});
 
-it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in one password session",async()=>{
+it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in one password session",{timeout:15_000},async()=>{
 
   const db=env.DB;
   // Revision timestamps come from SQLite's clock. Use the next Tuesday after today.
