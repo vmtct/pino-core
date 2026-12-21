@@ -185,9 +185,10 @@ it("PAP-2947 TOS PA Execution Center "+assignedCenterLabel+" rechecks Center, as
   expect((await act(8,"formation",{expectedFormation:0,desired:[{lane:1,expertId:expert}]})).status).toBe(200);
   expect((await act(9,"plant",{slot:"1.1",seed,revision:1})).status).toBe(200);
   expect((await act(10,"swap",{slot:"1.1",to:"1.2"})).status).toBe(200);
-  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:11,seeds:[{itemId:seed,quantity:1}],placements:[{slot:"1.2",seed}]}}});
+  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:11,seeds:[{itemId:seed,quantity:1}],placements:[{slot:"1.2",seed,canHarvest:false}]}}});
   expect((await act(11,"replace",{slot:"1.2",seed,revision:1,confirmLoss:true})).status).toBe(200);
   vi.setSystemTime(activeTime+2000);
+  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:12,placements:[{slot:"1.2",canHarvest:true}]}}});
   const harvest=()=>act(12,"harvest",{slot:"1.2"});
   expect((await harvest()).status).toBe(200);
   expect((await harvest()).status).toBe(200);
