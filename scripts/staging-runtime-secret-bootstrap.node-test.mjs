@@ -26,7 +26,7 @@ test("staging runtime secret bootstrap requires an explicit unique allowlisted t
   assert.match(text, /target_pii/);
   assert.match(text, /target_hmac/);
   assert.match(text, /target_center/);
-  for (const name of ["STAFF_REGISTRATION_PII_KEY", "PRACTICE_PUBLICATION_HMAC_KEY_V1", "CENTER_NETWORK_AGENT_TOKEN"]) {
+  for (const name of ["STAFF_REGISTRATION_PII_KEY", "PRACTICE_PUBLICATION_HMAC_KEY_V1", "RECEPTION_CONFIRMATION_SECRET", "CENTER_NETWORK_AGENT_TOKEN"]) {
     assert.match(text, new RegExp(name));
   }
   assert.match(text, /versions secret bulk "\$file" --env staging/);
@@ -517,4 +517,13 @@ test("paginated receipt history selects a newer HOLD after a page-1 PASS", () =>
     .sort((left, right) => left.created_at.localeCompare(right.created_at))
     .at(-1);
   assert.match(selected?.body ?? "", /^STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: HOLD/);
+});
+
+test("PAP-2958 reception key is opt-in, generated only if absent and checked after upload", async () => {
+  const text = await source();
+  assert.ok(text.includes("target_reception=false"));
+  assert.ok(text.includes("RECEPTION_CONFIRMATION_SECRET) target_reception=true ;;"));
+  assert.match(text, /if .*steps\.gate\.outputs\.target_reception.*"true".*steps\.preflight\.outputs\.reception_confirmation_secret.*"false".*then\s+add_generated RECEPTION_CONFIRMATION_SECRET\s+fi/);
+  assert.equal(text.match(/add_generated RECEPTION_CONFIRMATION_SECRET/g)?.length, 1);
+  assert.match(text, /RECEPTION_CONFIRMATION_SECRET:.*steps\.gate\.outputs\.target_reception/);
 });

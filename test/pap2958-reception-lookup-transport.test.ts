@@ -1,0 +1,26 @@
+import { expect, it, vi } from "vitest";
+import { createCanonicalId } from "../src/platform/ids/canonical-id";
+import { dispatchReceptionLookup } from "../src/transport/workforce/reception-lookup-transport";
+
+it("PAP-2958 passes only contact and consent to lookup and keeps scope in server context", async () => {
+  type Args = Parameters<typeof dispatchReceptionLookup>;
+  const scope = {
+    centerId:createCanonicalId<"center">(), shiftTemplateId:createCanonicalId<"shift_template">(),
+    assignmentId:createCanonicalId<"shift_assignment">(),
+    workDate:new Date(Date.now()+7*3600000).toISOString().slice(0,10),
+  };
+  const contact = {phone:"0903456789", consent:true};
+  const principal = {staffMemberId:createCanonicalId<"staff_member">()} as Args[2];
+  const db = {} as D1Database;
+  const access = {} as Args[1];
+  const match = {kind:"found" as const, masked:"******6789", token:"opaque"};
+  const lookup = vi.fn<NonNullable<Args[6]>>().mockResolvedValueOnce(match);
+  const response = await dispatchReceptionLookup(
+    {DB:db, APP_ENV:"development", RECEPTION_CONFIRMATION_SECRET:"test-only-".repeat(4)} as Args[0],
+    access, principal, {} as Args[3], "POST", {...scope,...contact}, lookup,
+  );
+  expect(response).toEqual({data:match});
+  expect(lookup).toHaveBeenCalledWith(
+    db, access, expect.objectContaining({scope, principal}), contact,
+  );
+});
