@@ -79,7 +79,8 @@ export async function dispatchPaGarden(db:D1Database,ctx:RequestContext,principa
 
 export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestContext,access:AccessService,
  principal:AccessPrincipal,proof:StaffMemberAccessProof|null,request:Pick<BoAccessRequest,"method"|"path"|"body"|"idempotencyKey">){
- if(ctx.environment!=="staging"||!/^pinoria\/garden\/learners\/[^/]+\/worlds\/[^/]+\/(?:execute|snapshot)$/.test(request.path))return null;
+ const rosterPath=/^pinoria\/garden\/students\/([^/]+)\/snapshot$/.exec(request.path);
+ if(ctx.environment!=="staging"||(!rosterPath&&!/^pinoria\/garden\/learners\/[^/]+\/worlds\/[^/]+\/(?:execute|snapshot)$/.test(request.path)))return null;
  if(!request.body||typeof request.body!=="object"||Array.isArray(request.body))invalid();
  const {centerId:rawCenter,runningClassId:rawClass,teachingContextKey,...body}=request.body as Record<string,unknown>;
  const centerId=id<"center">(rawCenter),runningClassId=id<"running_class">(rawClass);
@@ -88,7 +89,15 @@ export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestCon
   if(request.method!=="POST"||Object.keys(body).length)invalid();
   if(ctx.actor?.actorType!=="user"||ctx.actor.support||principal.userId!==ctx.actor.actorId||principal.externalProvider!=="local_password")denied();
   const parts=request.path.split("/");
-  const selfId=id<"pinoria_self">(parts[3]),world=id<"pinoria_world_instance">(parts[5]);
+  const student=rosterPath?id<"student_profile">(rosterPath[1]):null;
+  const targets=student?await db.prepare(`SELECT g.self_id,i.id FROM pinoria_world_instances i
+    JOIN pinoria_garden_instances g ON g.world_instance_id=i.id
+    JOIN student_center_affiliations a ON a.student_profile_id=i.student_profile_id
+    WHERE i.student_profile_id=? AND i.status='LIVE' AND a.center_id=? LIMIT 2`)
+    .bind(student,centerId).all<{self_id:string;id:string}>():null;
+  if(targets&&targets.results.length!==1)denied();
+  const selfId=id<"pinoria_self">(targets?targets.results[0]!.self_id:parts[3]);
+  const world=id<"pinoria_world_instance">(targets?targets.results[0]!.id:parts[5]);
   const duty=await gardenClassResponsibility(db,access,principal,proof,{centerId,runningClassId,teachingContextKey,selfId});
   if(duty!=="TEACHER"&&duty!=="TEACHING_ASSISTANT")denied();
   const now=Date.now();
@@ -101,17 +110,17 @@ export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestCon
     JOIN (${eligibleAvatarWorldLearnerSql}) l ON l.student_profile_id=i.student_profile_id AND l.scope_count=1
     JOIN pinoria_garden_windows w ON w.center_id=? AND w.enabled=1
     JOIN pinoria_garden_root_versions r ON r.root_id=w.root_id AND r.version=w.revision
-    WHERE i.id=? AND i.status='LIVE' AND g.self_id=? AND w.start_ms<=? AND (w.end_ms IS NULL OR ?<w.end_ms)
+    WHERE i.id=? AND (? IS NULL OR i.student_profile_id=?) AND i.status='LIVE' AND g.self_id=? AND w.start_ms<=? AND (w.end_ms IS NULL OR ?<w.end_ms)
     AND EXISTS(SELECT 1 FROM pinoria_garden_published_roots p WHERE p.root_id=w.root_id AND p.kind='ACTIVITY')
     AND NOT EXISTS(SELECT 1 FROM pinoria_garden_windows n WHERE n.center_id=w.center_id AND n.root_id=w.root_id AND n.version>w.version)
-    ORDER BY w.id`).bind(selfId,centerId,centerId,world,selfId,now,now)
+    ORDER BY w.id`).bind(selfId,centerId,centerId,world,student,student,selfId,now,now)
     .all<{version:number;worldVersion:number;windowId:string;actions:string;plants:string|null}>();
   const first=rows.results[0];
   if(!first)denied();
   const plants=JSON.parse(first.plants??"{}") as Record<string,{id:string;seed:string;locked:boolean;ready:number}>;
   const placements=Object.entries(plants).map(([slot,p])=>({slot,id:p.id,seed:p.seed,locked:p.locked,ready:p.ready}));
   const windows=rows.results.map(w=>({windowId:w.windowId,actions:JSON.parse(w.actions) as string[]}));
-  return {status:200,body:{data:{version:first.version,worldVersion:first.worldVersion,windows,placements}}};
+  return {status:200,body:{data:{selfId,worldInstanceId:world,version:first.version,worldVersion:first.worldVersion,windows,placements}}};
  }
  return dispatchPaGarden(db,ctx,principal,{...request,resource:{centerId},body},async(user,scope)=>{
   const duty=await gardenClassResponsibility(db,access,user,proof,{
