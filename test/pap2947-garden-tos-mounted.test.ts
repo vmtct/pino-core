@@ -13,8 +13,8 @@ import {WorkforceStaffMemberAccessProofProvider} from "../src/modules/workforce/
 
 afterEach(()=>{vi.useRealTimers();});
 
-for(const assigned of ["A","B"] as const){
-it("PAP-2947 TOS PA Execution Center "+assigned+" rechecks Center, assignment and Garden grant in one password session",{timeout:30_000},async()=>{
+for(const assignedCenterLabel of ["A","B"] as const){
+it("PAP-2947 TOS PA Execution Center "+assignedCenterLabel+" rechecks Center, assignment and Garden grant in one password session",{timeout:30_000},async()=>{
 
   const db=env.DB;
   // Revision timestamps come from SQLite's clock. Use the next Tuesday after today.
@@ -27,9 +27,9 @@ it("PAP-2947 TOS PA Execution Center "+assigned+" rechecks Center, assignment an
   await ensurePermissionRegistry(db,context);
   const staffMemberId=createCanonicalId<"staff_member">(), userId=createCanonicalId<"access_user">();
   const a=createCanonicalId<"center">(), b=createCanonicalId<"center">();
-  const [center,other]=assigned==="A"?[a,b] as const:[b,a] as const;
+  const [center,other]=assignedCenterLabel==="A"?[a,b] as const:[b,a] as const;
   const role=createCanonicalId<"access_role">(), gardenRole=createCanonicalId<"access_role">(), now=new Date().toISOString();
-  const email="qa-garden-pa-"+assigned.toLowerCase()+"@pino.invalid";
+  const email="qa-garden-pa-"+assignedCenterLabel.toLowerCase()+"@pino.invalid";
   await db.batch([
     ...[a,b].map(id=>db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(id,"qa-"+id.slice(-8),"QA "+id.slice(-8),now,now)),
     db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(staffMemberId,email,now,now),
