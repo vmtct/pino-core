@@ -28,15 +28,16 @@ it("PAP-2947 TOS PA Execution Center "+assignedCenterLabel+" rechecks Center, as
   const staffMemberId=createCanonicalId<"staff_member">(), userId=createCanonicalId<"access_user">();
   const a=createCanonicalId<"center">(), b=createCanonicalId<"center">();
   const [center,other]=assignedCenterLabel==="A"?[a,b] as const:[b,a] as const;
-  const role=createCanonicalId<"access_role">(), gardenRole=createCanonicalId<"access_role">(), now=new Date().toISOString();
+  const sharedPa=await db.prepare("SELECT id FROM access_roles WHERE role_key='pa-staff'").first<string>("id");
+  const role=sharedPa??createCanonicalId<"access_role">(), gardenRole=createCanonicalId<"access_role">(), now=new Date().toISOString();
   const suffix=assignedCenterLabel.toLowerCase();
   const email="qa-garden-pa-"+assignedCenterLabel.toLowerCase()+"@pino.invalid";
   await db.batch([
     ...[a,b].map(id=>db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(id,"qa-"+id.slice(-8),"QA "+id.slice(-8),now,now)),
     db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(staffMemberId,email,now,now),
     db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(userId,staffMemberId,now,now),
-    db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,?,'PA fixture','custom','active',?,?)").bind(role,"pa-staff-"+suffix,now,now),
-    db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key IN ('session.roster.view')").bind(role,now),
+    ...(sharedPa?[]:[db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,?,'PA fixture','custom','active',?,?)").bind(role,"pa-staff",now,now),
+    db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key IN ('session.roster.view')").bind(role,now)]),
     db.prepare("INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,status,created_at) VALUES(?,?,?,'CENTER',?,?,'active',?)").bind(createCanonicalId(),userId,role,center,now,now),
     db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,?,'Garden action','custom','active',?,?)").bind(gardenRole,"garden-action-"+suffix,now,now),
     db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key='pinoria.garden.execute'").bind(gardenRole,now),
