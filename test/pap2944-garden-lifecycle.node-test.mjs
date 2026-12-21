@@ -228,3 +228,34 @@ test("PAP-2947 TOS PA Execution binds learner to current Center, class, context 
   assert.equal(check({roster}),false);
  assert.equal(check({teachingContextKey:"other"}),false);
 });
+
+test("PAP-2947 TOS PA Execution reads one active classroom shift using effective local hours",async t=>{
+ const {activeGardenShift}=await import("../src/transport/tos/pinoria-garden-classroom.ts");
+ const db=new DatabaseSync(":memory:");
+ t.after(()=>db.close());
+ db.exec(`
+ CREATE TABLE workforce_shift_templates(id,start_local_time,end_local_time);
+ CREATE TABLE workforce_shift_assignments(id,shift_template_id,staff_member_id,center_id,work_date,status,effective_start_local,effective_end_local);
+ CREATE TABLE workforce_running_class_responsibilities(shift_assignment_id,running_class_id,status,role_type);
+ INSERT INTO workforce_shift_templates VALUES(1,'09:00','11:00');
+ INSERT INTO workforce_shift_assignments VALUES(2,1,'staff','center','2026-12-21','ACTIVE',NULL,NULL);
+ INSERT INTO workforce_running_class_responsibilities VALUES(2,'class','ACTIVE','TEACHING_ASSISTANT');`);
+ const d1={prepare:sql=>({bind:(...args)=>({all:async()=>({results:db.prepare(sql).all(...args)})})})};
+ const date="2026-12-21", role="TEACHING_ASSISTANT";
+ const check=(time,patch={},staff="staff")=>activeGardenShift(d1,{centerId:"center",runningClassId:"class",...patch},staff,date,date+"T"+time);
+ assert.equal(await check("09:00"),role);
+ assert.equal(await check("11:00"),null);
+ assert.equal(await check("10:00",{centerId:"other"}),null);
+ assert.equal(await check("10:00",{runningClassId:"other"}),null);
+ assert.equal(await check("10:00",{},"other"),null);
+ db.exec("UPDATE workforce_shift_assignments SET effective_start_local='2026-12-21T10:30',effective_end_local='2026-12-21T12:00'");
+ assert.equal(await check("10:29"),null);
+ assert.equal(await check("11:59"),role);
+ assert.equal(await check("12:00"),null);
+ db.exec("INSERT INTO workforce_running_class_responsibilities VALUES(2,'class','ACTIVE','TEACHER')");
+ assert.equal(await check("11:00"),null);
+ db.exec("UPDATE workforce_running_class_responsibilities SET status='CANCELLED' WHERE role_type='TEACHER'");
+ assert.equal(await check("11:00"),role);
+ db.exec("UPDATE workforce_shift_assignments SET status='CANCELLED'");
+ assert.equal(await check("11:00"),null);
+});

@@ -34,6 +34,20 @@ export async function gardenClassResponsibility(db:D1Database,access:AccessServi
   const part=(key:string)=>parts.find(p=>p.type===key)?.value;
   const localDate=part("year")+"-"+part("month")+"-"+part("day");
   const minute=localDate+"T"+part("hour")+":"+part("minute");
+  const responsibility=await activeGardenShift(db,target,principal.staffMemberId,localDate,minute);
+  if (!responsibility) return null;
+  const subject=await resolveAvatarWorldLearner(db,selfId,centerId);
+  const day=await new SessionFreeClassroomTodayService(db).projectDay({centerId,localDate,asOfEffectiveInstant:now.toISOString()});
+  if (day.centerId!==centerId || day.localDate!==localDate) return null;
+  const matches=day.occurrences.filter(item=>matchesGardenRoster(item,target,subject.studentProfileId,localDate,now.getTime()));
+  if (matches.length!==1 || !matches[0]) return null;
+  await access.authorize(principal,"session.roster.view",{centerId,runningClassId,pathId:matches[0].occurrence.pathProgramId});
+  return responsibility;
+}
+
+export async function activeGardenShift(db:D1Database, target:Target, staffId:CanonicalId<"staff_member">,
+  localDate:string, minute:string) {
+  const {centerId,runningClassId}=target;
   const rows=await db.prepare(`SELECT r.role_type FROM workforce_running_class_responsibilities r
     JOIN workforce_shift_assignments s ON s.id=r.shift_assignment_id
     JOIN workforce_shift_templates t ON t.id=s.shift_template_id
@@ -41,13 +55,7 @@ export async function gardenClassResponsibility(db:D1Database,access:AccessServi
     AND s.center_id=? AND s.work_date=?
     AND substr(coalesce(s.effective_start_local,s.work_date||'T'||t.start_local_time),1,16)<=?
     AND substr(coalesce(s.effective_end_local,s.work_date||'T'||t.end_local_time),1,16)>? LIMIT 2`)
-    .bind(runningClassId,principal.staffMemberId,centerId,localDate,minute,minute).all<{role_type:string}>();
-  if (rows.results.length!==1) return null;
-  const subject=await resolveAvatarWorldLearner(db,selfId,centerId);
-  const day=await new SessionFreeClassroomTodayService(db).projectDay({centerId,localDate,asOfEffectiveInstant:now.toISOString()});
-  if (day.centerId!==centerId || day.localDate!==localDate) return null;
-  const matches=day.occurrences.filter(item=>matchesGardenRoster(item,target,subject.studentProfileId,localDate,now.getTime()));
-  if (matches.length!==1) return null;
-  await access.authorize(principal,"session.roster.view",{centerId,runningClassId,pathId:matches[0].occurrence.pathProgramId});
-  return rows.results[0].role_type;
+    .bind(runningClassId,staffId,centerId,localDate,minute,minute).all<{role_type:string}>();
+  const [row]=rows.results;
+  return rows.results.length===1 && row ? row.role_type : null;
 }
