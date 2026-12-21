@@ -1,7 +1,8 @@
-import {activeGardenShift} from "../src/transport/tos/pinoria-garden-classroom";
+import {activeGardenShift,gardenClassResponsibility} from "../src/transport/tos/pinoria-garden-classroom";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {env} from "cloudflare:test";
-import {it,expect} from "vitest";
+import {SessionFreeClassroomTodayService} from "../src/modules/participation/application/session-free-classroom-today-service";
+import {it,expect,vi,afterEach} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
 import {StaffPasswordService} from "../src/modules/access-control/application/staff-password-service";
@@ -9,7 +10,11 @@ import {executeTosLearningPasswordRequest} from "../src/transport/tos/tos-transp
 import {AccessService} from "../src/modules/access-control/application/access-service";
 import {WorkforceStaffMemberAccessProofProvider} from "../src/modules/workforce/application/staff-member-access-proof-provider";
 
+afterEach(()=>{vi.useRealTimers();});
+
 it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in one password session",async()=>{
+  vi.useFakeTimers({toFake:["Date"]});
+  vi.setSystemTime(new Date("2026-10-13T11:30:00.000Z"));
   const db=env.DB, context=createRequestContext("development");
   const pepper="synthetic-PAP2947-pa-fixture-pepper-32", password="QA-Garden-Synthetic-password!";
   await ensurePermissionRegistry(db,context);
@@ -67,6 +72,32 @@ it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in on
   expect(await shift("18:30")).toBe("TEACHING_ASSISTANT");
   expect(await shift("21:00")).toBeNull();
   expect(await activeGardenShift(db,{...target,centerId:other},staffId,workDate,workDate+"T18:30")).toBeNull();
+  const student=createCanonicalId<"student_profile">(),person=createCanonicalId<"person">(),selfId=target.selfId;
+  await db.batch([
+  db.prepare("INSERT INTO persons(id,full_name,created_at,updated_at,version) VALUES(?,'Synthetic Learner',?,?,1)").bind(person,at,at),
+  db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").bind(student,at,at),
+  db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)").bind(student,person,at),
+  db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").bind(student,centerId,student,at,userId),
+  db.prepare("INSERT INTO pinoria_selfs(id,person_id,created_at,updated_at) VALUES(?,?,?,?)").bind(selfId,person,at,at),
+  ]);
+  const id = createCanonicalId<"subscription">();
+  const enrollmentId = createCanonicalId<"enrollment">();
+
+  await db.prepare("INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,weekly_session_commitment,created_at,updated_at,version) VALUES(?,?,?,'DRAFT',?,2,?,?,1)")
+    .bind(id, student, pathId, workDate, at, at).run();
+  await db.prepare("INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,created_at) VALUES(?,?,'PURCHASED',12,?)")
+    .bind(createCanonicalId<"service_unit_movement">(), id, at).run();
+  await db.prepare("INSERT INTO enrollments(id,subscription_id,running_class_id,effective_from_local_date,effective_until_exclusive_local_date,seat_continuity_key,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,?,1)")
+    .bind(enrollmentId, id, runningClassId, workDate, null, createCanonicalId(), at, at).run();
+  await db.prepare("UPDATE subscriptions SET lifecycle='ACTIVE',activated_at=?,updated_at=?,version=version+1 WHERE id=? AND lifecycle='DRAFT'")
+    .bind(at, at, id).run();
+  const day=await new SessionFreeClassroomTodayService(db).projectDay({centerId,localDate:workDate,asOfEffectiveInstant:now});
+  const lesson=day.occurrences.find(o=>o.runningClassId===runningClassId);
+  if(!lesson)throw new Error("Missing assigned Garden classroom");
+  expect(lesson.roster).toContainEqual(expect.objectContaining({studentProfileId:student,status:"CANDIDATE"}));
+  const assigned={...target,teachingContextKey:lesson.teachingContextKey};
+  expect(await gardenClassResponsibility(db,access,principal,proof,assigned)).toBe("TEACHING_ASSISTANT");
+  expect(await gardenClassResponsibility(db,access,principal,proof,{...assigned,teachingContextKey:"other"})).toBeNull();
   await db.prepare("DELETE FROM access_role_permissions WHERE role_id=?").bind(gardenRole).run();
   await expect(access.authorizeGardenPaActor(principal,center,proof)).rejects.toMatchObject({httpStatus:403});
   expect((await submit(center)).status).toBe(403);
