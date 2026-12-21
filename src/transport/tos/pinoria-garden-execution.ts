@@ -103,6 +103,8 @@ export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestCon
   const now=Date.now();
   const rows=await db.prepare(`SELECT g.version,i.version AS worldVersion,w.id AS windowId,
     json_extract(r.config,'$.actions') AS actions,
+    (SELECT json_group_array(lane||'.'||slot) FROM pinoria_garden_capacity
+      WHERE world_instance_id=i.id AND slot>0) AS slots,
     (SELECT json_group_array(json_object('itemId',inv.item_id,'name',rev.display_name,
       'quantity',inv.quantity,'revision',h.revision))
      FROM pinoria_garden_inventory inv
@@ -121,7 +123,7 @@ export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestCon
     AND EXISTS(SELECT 1 FROM pinoria_garden_published_roots p WHERE p.root_id=w.root_id AND p.kind='ACTIVITY')
     AND NOT EXISTS(SELECT 1 FROM pinoria_garden_windows n WHERE n.center_id=w.center_id AND n.root_id=w.root_id AND n.version>w.version)
     ORDER BY w.id`).bind(selfId,centerId,centerId,world,student,student,selfId,now,now)
-    .all<{version:number;worldVersion:number;windowId:string;actions:string;seeds:string;plants:string|null}>();
+    .all<{version:number;worldVersion:number;windowId:string;slots:string;actions:string;seeds:string;plants:string|null}>();
   const first=rows.results[0];
   if(!first)denied();
   const plants=JSON.parse(first.plants??"{}") as Record<string,{id:string;seed:string;locked:boolean;ready:number;lifecycle:string}>;
@@ -130,9 +132,10 @@ export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestCon
   const harvestAllowed=windows.some(w=>w.actions.includes("harvest"));
   const placements=Object.entries(plants).map(([slot,p])=>({slot,id:p.id,seed:p.seed,locked:p.locked,ready:p.ready,
     canHarvest:harvestAllowed&&!p.locked&&p.lifecycle==="single"&&now>=p.ready}));
+  const emptySlots=(JSON.parse(first.slots) as string[]).filter(slot=>!plants[slot]).sort();
   const seeds=windows.some(w=>w.actions.includes("plant")||w.actions.includes("replace"))?
     JSON.parse(first.seeds) as {itemId:string;name:string;quantity:number;revision:number}[]:[];
-  return {status:200,body:{data:{seeds,selfId,worldInstanceId:world,version:first.version,worldVersion:first.worldVersion,windows,placements}}};
+  return {status:200,body:{data:{emptySlots,seeds,selfId,worldInstanceId:world,version:first.version,worldVersion:first.worldVersion,windows,placements}}};
  }
  return dispatchPaGarden(db,ctx,principal,{...request,resource:{centerId},body},async(user,scope)=>{
   const duty=await gardenClassResponsibility(db,access,user,proof,{
