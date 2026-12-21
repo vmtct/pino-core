@@ -99,6 +99,8 @@ export async function readGardenFoundation(db: D1Database, context: RequestConte
       access.actorId !== actor.actorId || access.centerId !== subject.centerId) denied();
   const row = await db.prepare(`
     SELECT g.version, w.version AS worldVersion, t.layout_key AS layoutKey, t.revision AS templateRevision,
+      COALESCE((SELECT json_extract(state,'$.pots') FROM pinoria_garden_actions
+        WHERE world_id=g.world_instance_id AND self_id=g.self_id ORDER BY expected DESC LIMIT 1),'{}') AS pots,
       (SELECT json_extract(state,'$.formation') FROM pinoria_garden_actions
         WHERE world_id=g.world_instance_id AND self_id=g.self_id ORDER BY expected DESC LIMIT 1) AS formation,
       COALESCE((SELECT json_extract(state,'$.plants') FROM pinoria_garden_actions
@@ -117,7 +119,7 @@ export async function readGardenFoundation(db: D1Database, context: RequestConte
     WHERE l.scope_count=1 AND l.student_profile_id=? AND l.person_id=? AND l.self_version=? AND l.affiliation_version=?
       AND g.self_id=? AND w.id=? AND w.status='LIVE'
   `).bind(subject.selfId, subject.centerId, subject.studentProfileId, subject.personId, subject.selfVersion,
-    subject.affiliationVersion, subject.selfId, instanceId).first<{version:number;worldVersion:number;layoutKey:string;templateRevision:number;formation:string|null;placements:string;capacity:string;inventory:string}>();
+    subject.affiliationVersion, subject.selfId, instanceId).first<{version:number;worldVersion:number;layoutKey:string;templateRevision:number;formation:string|null;pots:string;placements:string;capacity:string;inventory:string}>();
   if (!row) denied();
-  return {...row, worldInstanceId:instanceId, formation:row.formation?JSON.parse(row.formation) as unknown:null,placements:JSON.parse(row.placements) as unknown,capacity:JSON.parse(row.capacity) as unknown, inventory:JSON.parse(row.inventory) as unknown};
+  return {...row, worldInstanceId:instanceId, formation:row.formation?JSON.parse(row.formation) as unknown:null,pots:JSON.parse(row.pots) as unknown,placements:JSON.parse(row.placements) as unknown,capacity:JSON.parse(row.capacity) as unknown, inventory:JSON.parse(row.inventory) as unknown};
 }

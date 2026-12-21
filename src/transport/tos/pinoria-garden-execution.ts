@@ -11,7 +11,7 @@ import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import type {BoAccessRequest} from "../bo/bo-transport";
 
-type Action="plant"|"replace"|"swap"|"harvest"|"formation";
+type Action="pot"|"plant"|"replace"|"swap"|"harvest"|"formation";
 type Scope={centerId:string;selfId:string;world:string;windowId:string;kind:Action};
 type VerifyAssignment=(principal:AccessPrincipal,scope:Readonly<Scope>)=>Promise<Scope & {
  actorId:string;role:"PA";surface:"TOS";assigned:boolean
@@ -30,10 +30,11 @@ export async function dispatchPaGarden(db:D1Database,ctx:RequestContext,principa
  if(request.method!=="POST"||!request.resource||Object.keys(request.resource).join(",")!=="centerId"||
    !request.body||typeof request.body!=="object"||Array.isArray(request.body))invalid();
  const b=request.body as Record<string,unknown>,kind=b.kind,key=request.idempotencyKey?.trim();
- if(kind!=="plant"&&kind!=="replace"&&kind!=="swap"&&kind!=="harvest"&&kind!=="formation")invalid();
+ if(kind!=="pot"&&kind!=="plant"&&kind!=="replace"&&kind!=="swap"&&kind!=="harvest"&&kind!=="formation")invalid();
  const allowed=["kind","windowId","worldVersion","version","reason",...(kind==="formation"?["expectedFormation","desired"]:["slot"])];
  if(kind==="plant"||kind==="replace")allowed.push("seed","revision");
  if(kind==="replace"){allowed.push("confirmLoss");if(b.confirmLoss!==true)invalid();}
+ if(kind==="pot")allowed.push("potId","revision");
  if(kind==="swap")allowed.push("to");
  if(Object.keys(b).some(k=>!allowed.includes(k))||!key||key.length>160||typeof b.reason!=="string"||!b.reason.trim()||b.reason.length>1000)invalid();
  const centerId=id<"center">(request.resource.centerId),selfId=id<"pinoria_self">(route[1]),world=id<"pinoria_world_instance">(route[2]);
@@ -51,7 +52,8 @@ export async function dispatchPaGarden(db:D1Database,ctx:RequestContext,principa
   command={...base,kind,expectedFormation,desired};
  }else{
   const location=slot(b.slot);
-  command=kind==="swap"?{...base,kind,slot:location,to:slot(b.to)}:kind==="harvest"?{...base,kind,slot:location}:
+  if(kind==="pot"&&b.potId===null&&b.revision!==null)invalid();
+  command=kind==="pot"?{...base,kind,slot:location,potId:b.potId===null?null:id<"pinoria_garden_item">(b.potId),revision:b.potId===null?null:positive(b.revision)}:kind==="swap"?{...base,kind,slot:location,to:slot(b.to)}:kind==="harvest"?{...base,kind,slot:location}:
    {...base,kind,slot:location,seed:id<"pinoria_garden_item">(b.seed),revision:positive(b.revision),confirmLoss:kind==="replace"};
  }
  const target=Object.freeze({centerId,selfId,world,windowId,kind});

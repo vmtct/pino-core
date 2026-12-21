@@ -9,9 +9,10 @@ import { projectGardenCycles } from "./pinoria-garden-cycle";
 type Definition={crop:string;units:number;growthMs:number;firstDelayMs:number;intervalMs:number;maxCycles:number;nextPhaseKey:string;lifecycle:"single"|"recurring"};
 type Plant=Definition & {id:string;seed:string;revision:number;ready:number;paid:number;phase:string;locked:boolean};
 import {planGardenFormation,type GardenFormation} from "./pinoria-garden-expert";
-type State={formation?:GardenFormation;plants:Record<string,Plant>;seedRevision?:number};
+type State={pots?:Record<string,{itemId:string;revision:number}>;formation?:GardenFormation;plants:Record<string,Plant>;seedRevision?:number};
 type Command={world:CanonicalId<"pinoria_world_instance">;worldVersion:number;version:number;key:string;reason:string} & (
  | {kind:"plant"|"replace";slot:string;seed:string;revision:number;confirmLoss?:boolean}
+ | {kind:"pot";slot:string;potId:string|null;revision:number|null}
  | {kind:"swap";slot:string;to:string}
  | {kind:"harvest";slot:string}
  | {kind:"lock";slot:string;locked:boolean}
@@ -95,7 +96,27 @@ export async function executeGardenLifecycle(db:D1Database,ctx:RequestContext,s:
  }
  else {
    const p=plants[c.slot];
-   if(c.kind==="lock"){check(p);p.locked=c.locked;}
+   if(c.kind==="pot"){
+     check(!p?.locked);
+     const [lane,position]=c.slot.split(".");
+     check(await db.prepare("SELECT 1 FROM pinoria_garden_capacity WHERE world_instance_id=? AND lane=? AND slot=? AND slot>0").bind(c.world,Number(lane),Number(position)).first());
+     const pots:NonNullable<State["pots"]>=state.pots ??= {}, previous=pots[c.slot];
+     if(previous)deltas[previous.itemId]=1;
+     if(c.potId===null){
+       check(previous&&c.revision===null);
+       delete pots[c.slot];
+     }else{
+       check(previous?.itemId!==c.potId&&c.revision!==null&&Number.isSafeInteger(c.revision)&&c.revision>0);
+       check(await db.prepare(`SELECT 1 FROM pinoria_garden_inventory i
+         JOIN pinoria_garden_items d ON d.id=i.item_id AND d.kind='POT'
+         JOIN pinoria_garden_item_heads h ON h.item_id=i.item_id AND h.enabled=1 AND h.revision=?
+         WHERE i.self_id=? AND i.item_id=? AND i.quantity>0`).bind(c.revision,s.selfId,c.potId).first());
+       // Migration 0233 checks the debited item's revision through this shared field.
+       state.seedRevision=c.revision;
+       deltas[c.potId]=-1;
+       pots[c.slot]={itemId:c.potId,revision:c.revision};
+     }
+   }else if(c.kind==="lock"){check(p);p.locked=c.locked;}
    else if(c.kind==="swap"){
      check(p&&!p.locked&&slot(c.to)&&c.to!==c.slot&&!plants[c.to]?.locked);
      const other=plants[c.to];if(other)plants[c.slot]=other;else delete plants[c.slot];plants[c.to]=p;
