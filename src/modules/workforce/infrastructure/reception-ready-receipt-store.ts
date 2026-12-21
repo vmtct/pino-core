@@ -37,18 +37,23 @@ export interface ReceptionReadyRow {
 // PAP-761/PAP-765. The schema must enforce UNIQUE(center_id,work_date,shift_template_id).
 const currentSlot = `
   SELECT a.center_id,a.work_date,a.shift_template_id,a.staff_member_id,
-    t.start_local_time,t.end_local_time
+    CASE WHEN a.coverage_mode='CUSTOM_RANGE' THEN substr(a.effective_start_local,12,5) ELSE t.start_local_time END AS start_local_time,
+    CASE WHEN a.coverage_mode='CUSTOM_RANGE' THEN substr(a.effective_end_local,12,5) ELSE t.end_local_time END AS end_local_time
   FROM workforce_shift_assignments a
   JOIN workforce_shift_templates t ON t.id=a.shift_template_id AND t.status='ACTIVE'
   JOIN workforce_staff_members s ON s.id=a.staff_member_id AND s.status='active'
   JOIN centers c ON c.id=a.center_id AND c.status='active'
   WHERE a.id=? AND a.staff_member_id=? AND a.center_id=? AND a.work_date=?
     AND a.shift_template_id=? AND a.status='ACTIVE'
-    AND t.start_local_time=? AND t.end_local_time=? AND t.scope_type=?
-    AND c.time_zone=?
-    AND ? >= a.work_date||'T'||t.start_local_time
-    AND ? < a.work_date||'T'||t.end_local_time
-    AND a.coverage_mode IN ('FULL_SHIFT','CUSTOM_RANGE')
+    AND (CASE WHEN a.coverage_mode='CUSTOM_RANGE' THEN substr(a.effective_start_local,12,5) ELSE t.start_local_time END)=?
+    AND (CASE WHEN a.coverage_mode='CUSTOM_RANGE' THEN substr(a.effective_end_local,12,5) ELSE t.end_local_time END)=?
+    AND t.scope_type=? AND c.time_zone=?
+    AND ((a.coverage_mode='FULL_SHIFT'
+          AND ? >= a.work_date||'T'||t.start_local_time
+          AND ? < a.work_date||'T'||t.end_local_time)
+      OR (a.coverage_mode='CUSTOM_RANGE'
+          AND a.effective_start_local=a.work_date||'T'||substr(a.effective_start_local,12,5)
+          AND a.effective_end_local=a.work_date||'T'||substr(a.effective_end_local,12,5)))
     AND a.effective_start_local IS NOT NULL AND a.effective_end_local IS NOT NULL
     AND ? >= a.effective_start_local AND ? < a.effective_end_local
     AND ((t.scope_type='GLOBAL' AND t.center_id IS NULL)
