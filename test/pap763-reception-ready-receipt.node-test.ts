@@ -188,12 +188,13 @@ void test("PAP-763 actual staff coverage and Center time zone are required",asyn
   const {sql,store,run,count}=fixture();
   try{
     run("UPDATE workforce_shift_assignments SET coverage_mode='CUSTOM_RANGE',effective_start_local=?,effective_end_local=? WHERE id=?",day+"T09:00",day+"T10:00",input().assignmentId);
-    assert.equal(await store.persistAdmitted(input()),null);
-    assert.equal(await store.persistAdmitted({...input(),confirmedAt:"2026-11-14T03:00:00.000Z"}),null);
+    const custom={...input(),slot:{...input().slot,startLocalTime:"09:00",endLocalTime:"10:00"}};
+    assert.equal(await store.persistAdmitted(custom),null);
+    assert.equal(await store.persistAdmitted({...custom,confirmedAt:"2026-11-14T03:00:00.000Z"}),null);
     run("UPDATE centers SET time_zone='Invalid/Zone' WHERE id=?",center);
-    assert.equal(await store.persistAdmitted({...input(),confirmedAt:"2026-11-14T02:00:00.000Z"}),null);
+    assert.equal(await store.persistAdmitted({...custom,confirmedAt:"2026-11-14T02:00:00.000Z"}),null);
     run("UPDATE centers SET time_zone='Asia/Ho_Chi_Minh' WHERE id=?",center);
-    assert.equal((await store.persistAdmitted({...input(),confirmedAt:"2026-11-14T02:00:00.000Z"}))?.outcome,"CREATED");
+    assert.equal((await store.persistAdmitted({...custom,confirmedAt:"2026-11-14T02:00:00.000Z"}))?.outcome,"CREATED");
     assert.equal(count(),1);
   }finally{sql.close();}
 });
@@ -287,5 +288,22 @@ void test("PAP-763 READY read is guarded by current own slot, active role and te
     run("UPDATE workforce_shift_templates SET status='INACTIVE' WHERE id=?",template);
     assert.equal(await store.readAdmitted(input().slot,input().assignmentId,staff),null);
     assert.equal(await store.persistAdmitted(input()),null);
+  }finally{sql.close();}
+});
+
+void test("PAP-2966 Reception custom hours replace a disjoint template and revalidate before commit",async()=>{
+  const {sql,store,run,count}=fixture();
+  try{
+    run("UPDATE workforce_shift_assignments SET coverage_mode='CUSTOM_RANGE',effective_start_local=?,effective_end_local=? WHERE id=?",day+"T17:15",day+"T23:59",input().assignmentId);
+    const req={...input(),slot:{...input().slot,startLocalTime:"17:15",endLocalTime:"23:59"},confirmedAt:day+"T10:15:00.000Z"};
+    assert.equal(await store.canPersistAdmitted({...req,confirmedAt:day+"T10:14:59.000Z"}),false);
+    assert.equal(await store.canPersistAdmitted({...req,confirmedAt:day+"T16:59:00.000Z"}),false);
+    assert.equal(await store.canPersistAdmitted(req),true);
+    run("UPDATE workforce_shift_assignments SET effective_start_local=? WHERE id=?",day+"T17:16",req.assignmentId);
+    assert.equal(await store.persistAdmitted(req),null);
+    assert.equal(count(),0);
+    run("UPDATE workforce_shift_assignments SET effective_start_local=? WHERE id=?",day+"T17:15",req.assignmentId);
+    assert.equal((await store.persistAdmitted(req))?.outcome,"CREATED");
+    assert.equal(count(),1);
   }finally{sql.close();}
 });

@@ -39,7 +39,7 @@ function fixture() {
   const sql = new DatabaseSync(":memory:");
   sql.exec(`
     CREATE TABLE workforce_shift_templates(id TEXT,scope_type TEXT,center_id TEXT,start_local_time TEXT,end_local_time TEXT,status TEXT DEFAULT 'ACTIVE');
-    CREATE TABLE workforce_shift_assignments(id TEXT,staff_member_id TEXT,center_id TEXT,work_date TEXT,shift_template_id TEXT,status TEXT);
+    CREATE TABLE workforce_shift_assignments(id TEXT,staff_member_id TEXT,center_id TEXT,work_date TEXT,shift_template_id TEXT,status TEXT,coverage_mode TEXT DEFAULT 'FULL_SHIFT',effective_start_local TEXT,effective_end_local TEXT);
     CREATE TABLE workforce_staff_members(id TEXT,status TEXT);
     CREATE TABLE access_users(id TEXT,staff_member_id TEXT,status TEXT);
     CREATE TABLE centers(id TEXT,status TEXT);
@@ -58,7 +58,7 @@ function fixture() {
   insert("INSERT INTO workforce_shift_templates(id,scope_type,center_id,start_local_time,end_local_time) VALUES(?,'GLOBAL',NULL,'08:00','12:00')",[template]);
   insert("INSERT INTO workforce_shift_templates(id,scope_type,center_id,start_local_time,end_local_time) VALUES(?,'CENTER',?,'13:00','17:00')",[nextTemplate,center]);
   for (const a of rows) {
-    insert("INSERT INTO workforce_shift_assignments VALUES(?,?,?,?,?,'ACTIVE')",
+    insert("INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,status) VALUES(?,?,?,?,?,'ACTIVE')",
       [a.id,a.staffMemberId,a.centerId,a.workDate,a.shiftTemplateId]);
     insert("INSERT INTO workforce_shift_role_assignments VALUES(?,'ACTIVE','FRONT_DESK','CENTER',?)",
       [a.id,a.centerId]);
@@ -142,4 +142,14 @@ void test("PAP-763 stale assignment read, wrong template scope or inactive staff
     sql.prepare("UPDATE workforce_staff_members SET status='inactive' WHERE id=?").run(coworker);
     assert.equal(await reader.readOwnFrontDeskSlot(actor(coworker,coworkerUser),center,date,template),null);
   } finally { sql.close(); }
+});
+
+void test("PAP-2966 Reception reads assigned hours outside the template",async()=>{
+  const {sql,reader}=fixture();
+  try{
+    sql.prepare("UPDATE workforce_shift_assignments SET coverage_mode='CUSTOM_RANGE',effective_start_local=?,effective_end_local=? WHERE id=?").run(date+"T17:15",date+"T23:59",assignment(11).id);
+    const slot=await reader.readOwnFrontDeskSlot(actor(),center,date,template);
+    assert.equal(slot?.startLocalTime,"17:15");
+    assert.equal(slot?.endLocalTime,"23:59");
+  }finally{sql.close();}
 });
