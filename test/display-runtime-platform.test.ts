@@ -36,42 +36,47 @@ describe("TV Platform foundation",()=>{
   });
 
   it("code-provisions Reception Pinoria with immutable landscape definition metadata",async()=>{
-    await service.ensureCanonicalDefinitions();
-    const row=await db.prepare(`SELECT * FROM display_definitions WHERE display_key='reception-pinoria'`).first<{id:string;runtime_type:string;scope_type:string;scope_id:string|null;orientation:string;target_aspect_ratio:string;definition_version:number;status:string;}>();
+    await service.listAuthorized(access,founder,"tv.view");
+    const row=await db.prepare(`SELECT * FROM display_definitions WHERE display_key=?`).bind("reception-pinoria-"+canThoId).first<{id:string;runtime_type:string;scope_type:string;scope_id:string|null;orientation:string;target_aspect_ratio:string;definition_version:number;status:string;}>();
     expect(row).toMatchObject({runtime_type:"PINORIA_HOUSE",scope_type:"CENTER",scope_id:canThoId,orientation:"LANDSCAPE",target_aspect_ratio:"16:9",definition_version:1,status:"ACTIVE"});
     await expect(db.prepare(`UPDATE display_definitions SET orientation='PORTRAIT',target_aspect_ratio='9:16' WHERE id=?`).bind(row!.id).run()).rejects.toThrow(/DISPLAY_DEFINITION_CONTRACT_IMMUTABLE/);
   });
 
   it("filters TV cards by effective CENTER/GLOBAL launch scope",async()=>{
-    await service.ensureCanonicalDefinitions();
+    await service.listAuthorized(access,founder,"tv.view");
     const staff=await staffPrincipal("tv-center-staff@pino.invalid");
     const role=await access.createRole(context(),founder,{roleKey:`tv-center-${staff.userId.slice(-8)}`,displayName:"TV Center launcher",permissionKeys:["tv.launch","tv.view"]});
     await access.assignRole(context(),founder,{userId:staff.userId,roleId:role,scopeType:"CENTER",scopeId:canThoId});
     const globalId=createCanonicalId<"display_definition">(),now=new Date().toISOString();
     await db.prepare(`INSERT INTO display_definitions(id,display_key,display_name,description,runtime_type,scope_type,scope_id,orientation,target_aspect_ratio,definition_version,status,config_json,sort_order,created_at,updated_at) VALUES(?,'global-tv-test','Global TV',NULL,'TEST','GLOBAL',NULL,'PORTRAIT','9:16',1,'ACTIVE','{}',99,?,?)`).bind(globalId,now,now).run();
     const list=await service.listAuthorized(access,staff.principal,"tv.launch");
-    expect(list.map(x=>x.key)).toContain("reception-pinoria");
+    expect(list.map(x=>x.key)).toContain("reception-pinoria-"+canThoId);
     expect(list.map(x=>x.key)).not.toContain("global-tv-test");
+    expect(list.map(x=>x.key)).not.toContain("reception-pinoria-"+otherCenterId);
+    const all=await service.listAuthorized(access,founder,"tv.view");
+    for(const id of [canThoId,otherCenterId]){
+      expect(all.filter(x=>x.key==="reception-pinoria-"+id)).toHaveLength(1);
+    }
   });
 
   it("launches a bounded opaque runtime session whose authority derives from the Display",async()=>{
-    await service.ensureCanonicalDefinitions();
-    const display=await db.prepare(`SELECT id FROM display_definitions WHERE display_key='reception-pinoria'`).first<{id:string}>();
+    await service.listAuthorized(access,founder,"tv.view");
+    const display=await db.prepare(`SELECT id FROM display_definitions WHERE display_key=?`).bind("reception-pinoria-"+canThoId).first<{id:string}>();
     const staff=await staffPrincipal("tv-launch@pino.invalid");
     const role=await access.createRole(context(),founder,{roleKey:`tv-launch-${staff.userId.slice(-8)}`,displayName:"TV launch",permissionKeys:["tv.launch"]});
     await access.assignRole(context(),founder,{userId:staff.userId,roleId:role,scopeType:"CENTER",scopeId:canThoId});
     const launched=await service.launch(access,staff.principal,parseCanonicalId<"display_definition">(display!.id));
     expect(launched.runtimeToken).toMatch(/^[0-9a-f]{64}$/);
     const ctx=await service.runtimeContext(launched.runtimeToken,display!.id);
-    expect(ctx.display).toMatchObject({key:"reception-pinoria",scopeType:"CENTER",scopeId:canThoId,orientation:"LANDSCAPE"});
+    expect(ctx.display).toMatchObject({key:"reception-pinoria-"+canThoId,scopeType:"CENTER",scopeId:canThoId,orientation:"LANDSCAPE"});
     const persisted=await db.prepare(`SELECT token_hash FROM display_runtime_sessions WHERE id=?`).bind(launched.session.id).first<{token_hash:string}>();
     expect(persisted?.token_hash).toHaveLength(64);
     expect(persisted?.token_hash).not.toBe(launched.runtimeToken);
   });
 
   it("reads minimal active presentation status through a valid runtime session only",async()=>{
-    await service.ensureCanonicalDefinitions();
-    const display=await db.prepare("SELECT id FROM display_definitions WHERE display_key='reception-pinoria'").first<{id:string}>();
+    await service.listAuthorized(access,founder,"tv.view");
+    const display=await db.prepare("SELECT id FROM display_definitions WHERE display_key=?").bind("reception-pinoria-"+canThoId).first<{id:string}>();
     const launched=await service.launch(access,founder,parseCanonicalId<"display_definition">(display!.id));
     const {readTvRuntimePresentationStatus}=await import("../src/index");
     const empty=await readTvRuntimePresentationStatus(db,launched.runtimeToken,display!.id);
@@ -80,8 +85,8 @@ describe("TV Platform foundation",()=>{
     expect(JSON.stringify(empty)).not.toContain("projection");
   });
   it("reflects active-to-closed presentation through authorized runtime status without a new claim",async()=>{
-    await service.ensureCanonicalDefinitions();
-    const display=await db.prepare("SELECT id FROM display_definitions WHERE display_key='reception-pinoria'").first<{id:string}>();
+    await service.listAuthorized(access,founder,"tv.view");
+    const display=await db.prepare("SELECT id FROM display_definitions WHERE display_key=?").bind("reception-pinoria-"+canThoId).first<{id:string}>();
     const launched=await service.launch(access,founder,parseCanonicalId<"display_definition">(display!.id));
     const {readTvRuntimePresentationStatus}=await import("../src/index");
     const {PinoriaTvPresentationService}=await import("../src/modules/pinoria/application/pinoria-tv-presentation-service");
@@ -108,8 +113,8 @@ describe("TV Platform foundation",()=>{
     expect(receipt?.total).toBe(1);
   });
   it("resolves only one authorized active TV session for replay target, never exposes token",async()=>{
-    await service.ensureCanonicalDefinitions();
-    const row=await db.prepare("SELECT id FROM display_definitions WHERE display_key='reception-pinoria'")
+    await service.listAuthorized(access,founder,"tv.view");
+    const row=await db.prepare("SELECT id FROM display_definitions WHERE display_key=?").bind("reception-pinoria-"+canThoId)
       .first<{id:string}>();
     const display=parseCanonicalId<"display_definition">(row!.id);
     // Isolate this local D1 test from prior launched display sessions.
@@ -138,7 +143,7 @@ describe("TV Platform foundation",()=>{
   });
 
   it("fails closed for foreign scope and expired runtime sessions",async()=>{
-    const display=await db.prepare(`SELECT id FROM display_definitions WHERE display_key='reception-pinoria'`).first<{id:string}>();
+    const display=await db.prepare(`SELECT id FROM display_definitions WHERE display_key=?`).bind("reception-pinoria-"+canThoId).first<{id:string}>();
     const staff=await staffPrincipal("tv-foreign@pino.invalid");
     const role=await access.createRole(context(),founder,{roleKey:`tv-foreign-${staff.userId.slice(-8)}`,displayName:"TV foreign",permissionKeys:["tv.launch"]});
     await access.assignRole(context(),founder,{userId:staff.userId,roleId:role,scopeType:"CENTER",scopeId:otherCenterId});
@@ -151,8 +156,8 @@ describe("TV Platform foundation",()=>{
 
 
   it("requires BO surface entitlement at the exact Device Center",async()=>{
-    await service.ensureCanonicalDefinitions();
-    const reception=await db.prepare(`SELECT id FROM display_definitions WHERE display_key='reception-pinoria'`).first<{id:string}>();
+    await service.listAuthorized(access,founder,"tv.view");
+    const reception=await db.prepare(`SELECT id FROM display_definitions WHERE display_key=?`).bind("reception-pinoria-"+canThoId).first<{id:string}>();
     const staff=await staffPrincipal("tv-bo-surface@pino.invalid");
     const tvOnly=await access.createRole(context(),founder,{roleKey:`tv-only-${staff.userId.slice(-8)}`,displayName:"TV only",permissionKeys:["tv.manage","tv.view"]});
     await access.assignRole(context(),founder,{userId:staff.userId,roleId:tvOnly,scopeType:"CENTER",scopeId:canThoId});
@@ -164,8 +169,8 @@ describe("TV Platform foundation",()=>{
 
   it("PAP-1252 BO TV health is Center-bound, BO-authorized, and never returns runtime tokens",async()=>{
     const {dispatchDisplayPlatformTransport}=await import("../src/transport/bo/display-platform-transport");
-    await service.ensureCanonicalDefinitions();
-    const display=await db.prepare("SELECT id FROM display_definitions WHERE display_key='reception-pinoria'").first<{id:string}>();
+    await service.listAuthorized(access,founder,"tv.view");
+    const display=await db.prepare("SELECT id FROM display_definitions WHERE display_key=?").bind("reception-pinoria-"+canThoId).first<{id:string}>();
     const screen=await service.registerDevice(access,founder,{key:"bo-health-pap1252",displayName:"BO Health QA Device",centerId:canThoId,defaultDisplayId:display!.id});
     const launched=await service.launch(access,founder,parseCanonicalId<"display_definition">(display!.id),parseCanonicalId<"display_device">(screen.id));
     const staff=await staffPrincipal("pap1252-bo-health@pino.invalid");
@@ -191,8 +196,8 @@ describe("TV Platform foundation",()=>{
 
   it("PAP-1333 projects only fresh session-bound FALLBACK/PUBLISHED facts, without ACK or cross-Center leakage",async()=>{
     const {dispatchDisplayPlatformTransport}=await import("../src/transport/bo/display-platform-transport");
-    await service.ensureCanonicalDefinitions();
-    const found=await db.prepare("SELECT id FROM display_definitions WHERE display_key='reception-pinoria'").first<{id:string}>();
+    await service.listAuthorized(access,founder,"tv.view");
+    const found=await db.prepare("SELECT id FROM display_definitions WHERE display_key=?").bind("reception-pinoria-"+canThoId).first<{id:string}>();
     const display=parseCanonicalId<"display_definition">(found!.id);
     const device=await service.registerDevice(access,founder,{
       key:"pap1333-health-projection",displayName:"PAP-1333 Health QA",
@@ -254,8 +259,8 @@ describe("TV Platform foundation",()=>{
   });
 
   it("revokes active runtime authority when its managed device is disabled",async()=>{
-    await service.ensureCanonicalDefinitions();
-    const display=await db.prepare(`SELECT id FROM display_definitions WHERE display_key='reception-pinoria'`).first<{id:string}>();
+    await service.listAuthorized(access,founder,"tv.view");
+    const display=await db.prepare(`SELECT id FROM display_definitions WHERE display_key=?`).bind("reception-pinoria-"+canThoId).first<{id:string}>();
     const device=await service.registerDevice(access,founder,{key:`revoke-${Date.now()}`,displayName:"Revocable Screen",centerId:canThoId,defaultDisplayId:display!.id});
     const launched=await service.launch(access,founder,parseCanonicalId<"display_definition">(display!.id),parseCanonicalId<"display_device">(device.id));
     await service.updateDevice(access,founder,parseCanonicalId<"display_device">(device.id),{status:"REVOKED"});
@@ -269,8 +274,8 @@ describe("TV Platform foundation",()=>{
   });
 
   it("registers devices only inside authority and rejects a foreign Center default TV",async()=>{
-    await service.ensureCanonicalDefinitions();
-    const reception=await db.prepare(`SELECT id FROM display_definitions WHERE display_key='reception-pinoria'`).first<{id:string}>();
+    await service.listAuthorized(access,founder,"tv.view");
+    const reception=await db.prepare(`SELECT id FROM display_definitions WHERE display_key=?`).bind("reception-pinoria-"+canThoId).first<{id:string}>();
     const staff=await staffPrincipal("tv-device@pino.invalid");
     const role=await access.createRole(context(),founder,{roleKey:`tv-device-${staff.userId.slice(-8)}`,displayName:"TV device manager",permissionKeys:["tv.manage","tv.view"]});
     await access.assignRole(context(),founder,{userId:staff.userId,roleId:role,scopeType:"CENTER",scopeId:canThoId});
