@@ -29,15 +29,16 @@ it("PAP-2947 TOS PA Execution Center "+assignedCenterLabel+" rechecks Center, as
   const a=createCanonicalId<"center">(), b=createCanonicalId<"center">();
   const [center,other]=assignedCenterLabel==="A"?[a,b] as const:[b,a] as const;
   const role=createCanonicalId<"access_role">(), gardenRole=createCanonicalId<"access_role">(), now=new Date().toISOString();
+  const suffix=assignedCenterLabel.toLowerCase();
   const email="qa-garden-pa-"+assignedCenterLabel.toLowerCase()+"@pino.invalid";
   await db.batch([
     ...[a,b].map(id=>db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(id,"qa-"+id.slice(-8),"QA "+id.slice(-8),now,now)),
     db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(staffMemberId,email,now,now),
     db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(userId,staffMemberId,now,now),
-    db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,'pa-staff','PA fixture','custom','active',?,?)").bind(role,now,now),
+    db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,?,'PA fixture','custom','active',?,?)").bind(role,"pa-staff-"+suffix,now,now),
     db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key IN ('session.roster.view')").bind(role,now),
     db.prepare("INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,status,created_at) VALUES(?,?,?,'CENTER',?,?,'active',?)").bind(createCanonicalId(),userId,role,center,now,now),
-    db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,'garden-action','Garden action','custom','active',?,?)").bind(gardenRole,now,now),
+    db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,?,'Garden action','custom','active',?,?)").bind(gardenRole,"garden-action-"+suffix,now,now),
     db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key='pinoria.garden.execute'").bind(gardenRole,now),
     db.prepare("INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,status,created_at) VALUES(?,?,?,'CENTER',?,?,'active',?)").bind(createCanonicalId(),userId,gardenRole,center,now,now),
   ]);
@@ -112,27 +113,27 @@ it("PAP-2947 TOS PA Execution Center "+assignedCenterLabel+" rechecks Center, as
   expect(await db.prepare("SELECT count(*) AS n FROM pinoria_garden_actions WHERE actor_id=?").bind(userId).first()).toMatchObject({n:0});
   const world=createCanonicalId(), instance=createCanonicalId(), pot=body.potId;
   await db.batch([
-    db.prepare("INSERT INTO pinoria_worlds(id,world_key,display_name,world_type,status,created_by_user_id,created_at,updated_at) VALUES(?,'gardenqa','Garden QA','CORE','ACTIVE',?,?,?)").bind(world,userId,at,at),
+    db.prepare("INSERT INTO pinoria_worlds(id,world_key,display_name,world_type,status,created_by_user_id,created_at,updated_at) VALUES(?,?,'Garden QA','CORE','ACTIVE',?,?,?)").bind(world,"gardenqa-"+suffix,userId,at,at),
     db.prepare("INSERT INTO pinoria_world_instances(id,student_profile_id,world_id,display_label,status,granted_by_user_id,granted_at,created_at,updated_at) VALUES(?,?,?,'QA','LIVE',?,?,?,?)").bind(instance,student,world,userId,at,at,at),
     db.prepare("INSERT INTO pinoria_garden_templates VALUES(?,1,'ACTIVE','GARDEN-4X5','{}',?,?)").bind(world,userId,at),
-    db.prepare("INSERT INTO pinoria_garden_items VALUES(?,'POT-QA','POT','QUANTITY')").bind(pot),
+    db.prepare("INSERT INTO pinoria_garden_items VALUES(?,?,'POT','QUANTITY')").bind(pot,"POT-QA-"+suffix),
     db.prepare("INSERT INTO pinoria_garden_item_revisions VALUES(?,1,'Pot','{}',?,?)").bind(pot,userId,at),
     db.prepare("INSERT INTO pinoria_garden_item_heads VALUES(?,1,1)").bind(pot),
   ]);
   const crop=createCanonicalId(), seed=createCanonicalId(), expert=createCanonicalId();
-  await db.prepare("INSERT INTO pinoria_garden_items VALUES(?,'QA-CROP','CROP','QUANTITY')").bind(crop).run();
+  await db.prepare("INSERT INTO pinoria_garden_items VALUES(?,?,'CROP','QUANTITY')").bind(crop,"QA-CROP-"+suffix).run();
   for(const [item,kind,policy,config] of [
     [crop,"CROP","QUANTITY",{}],
     [seed,"SEED","QUANTITY",{crop,units:2,lifecycle:"single",growthMs:1000}],
     [expert,"EXPERT","UNIQUE",{levelCosts:[1,2]}],
   ] as const){
-    if(item!==crop)await db.prepare("INSERT INTO pinoria_garden_items VALUES(?,?,?,?)").bind(item,"QA-"+kind,kind,policy).run();
+    if(item!==crop)await db.prepare("INSERT INTO pinoria_garden_items VALUES(?,?,?,?)").bind(item,"QA-"+suffix+"-"+kind,kind,policy).run();
     await db.prepare("INSERT INTO pinoria_garden_item_revisions VALUES(?,1,?,?,?,?)").bind(item,kind,JSON.stringify(config),userId,at).run();
     await db.prepare("INSERT INTO pinoria_garden_item_heads VALUES(?,1,1)").bind(item).run();
   }
   for(const [index,kind] of ["INIT","UNLOCK","UNLOCK","UNLOCK","GRANT","GRANT","GRANT"].entries()){
     const grant=[pot,seed,expert][index-4]??null;
-    const key=String(index+1).padStart(64,"0");
+    const key=String(index+(assignedCenterLabel==="A"?1:21)).padStart(64,"0");
     await db.prepare("INSERT INTO pinoria_garden_commands(id,world_instance_id,self_id,center_id,actor_user_id,kind,expected_version,world_version,item_id,item_revision,quantity,lane,slot,reason,key_hash,fingerprint,occurred_at) VALUES(?,?,?,?,?,?,?,1,?,?,?,?,?,'QA',?,?,?)")
       .bind(createCanonicalId(),instance,selfId,centerId,userId,kind,index,grant,kind==="GRANT"?1:null,kind==="GRANT"?2:null,kind==="UNLOCK"?1:null,kind==="UNLOCK"?index-1:null,key,key,at).run();
   }
@@ -140,10 +141,10 @@ it("PAP-2947 TOS PA Execution Center "+assignedCenterLabel+" rechecks Center, as
   const {gardenActivities}=await import("../src/modules/pinoria/application/pinoria-garden-activity");
   const fixture={...context,environment:"staging" as const,actor:{actorType:"user" as const,actorId:userId,subject:"fixture"}};
   const ho=gardenCatalog(db,fixture,()=>Promise.resolve({surface:"HO",role:"Founder",actorId:userId} as const),"roots");
-  const draft=await ho.write({action:"create",kind:"ACTIVITY",key:"class",name:"Class",config:{actions:["pot","formation","plant","swap","replace","harvest"]},reason:"qa",requestKey:"draft"});
-  await ho.write({action:"publish",itemId:draft.itemId,expected:1,requestKey:"pub",reason:"qa"});
+  const draft=await ho.write({action:"create",kind:"ACTIVITY",key:"class-"+suffix,name:"Class",config:{actions:["pot","formation","plant","swap","replace","harvest"]},reason:"qa",requestKey:"draft-"+suffix});
+  await ho.write({action:"publish",itemId:draft.itemId,expected:1,requestKey:"pub-"+suffix,reason:"qa"});
   const ops=gardenActivities(db,fixture,()=>Promise.resolve({surface:"BO",role:"Manager",actorId:userId,centerId} as const));
-  const opened=await ops.change({rootId:draft.itemId,expected:0,revision:2,enabled:true,startMs:Date.now()-60000,endMs:Date.now()+60000,requestKey:"open",reason:"qa"});
+  const opened=await ops.change({rootId:draft.itemId,expected:0,revision:2,enabled:true,startMs:Date.now()-60000,endMs:Date.now()+60000,requestKey:"open-"+suffix,reason:"qa"});
   const fromRoster=(profile:string,selectedCenter:string=centerId)=>executeTosLearningPasswordRequest(staging,{
     method:"POST",path:"pinoria/garden/students/"+profile+"/snapshot",
     body:{centerId:selectedCenter,runningClassId,teachingContextKey:lesson.teachingContextKey}},token);
