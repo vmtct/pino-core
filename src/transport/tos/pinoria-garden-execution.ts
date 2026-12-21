@@ -124,9 +124,12 @@ export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestCon
     .all<{version:number;worldVersion:number;windowId:string;actions:string;seeds:string;plants:string|null}>();
   const first=rows.results[0];
   if(!first)denied();
-  const plants=JSON.parse(first.plants??"{}") as Record<string,{id:string;seed:string;locked:boolean;ready:number}>;
-  const placements=Object.entries(plants).map(([slot,p])=>({slot,id:p.id,seed:p.seed,locked:p.locked,ready:p.ready}));
+  const plants=JSON.parse(first.plants??"{}") as Record<string,{id:string;seed:string;locked:boolean;ready:number;lifecycle:string}>;
+
   const windows=rows.results.map(w=>({windowId:w.windowId,actions:JSON.parse(w.actions) as string[]}));
+  const harvestAllowed=windows.some(w=>w.actions.includes("harvest"));
+  const placements=Object.entries(plants).map(([slot,p])=>({slot,id:p.id,seed:p.seed,locked:p.locked,ready:p.ready,
+    canHarvest:harvestAllowed&&!p.locked&&p.lifecycle==="single"&&now>=p.ready}));
   const seeds=windows.some(w=>w.actions.includes("plant")||w.actions.includes("replace"))?
     JSON.parse(first.seeds) as {itemId:string;name:string;quantity:number;revision:number}[]:[];
   return {status:200,body:{data:{seeds,selfId,worldInstanceId:world,version:first.version,worldVersion:first.worldVersion,windows,placements}}};
