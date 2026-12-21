@@ -107,8 +107,35 @@ it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in on
   const assigned={...target,teachingContextKey:lesson.teachingContextKey};
   expect(await gardenClassResponsibility(db,access,principal,proof,assigned)).toBe("TEACHING_ASSISTANT");
   expect(await gardenClassResponsibility(db,access,principal,proof,{...assigned,teachingContextKey:"other"})).toBeNull();
+  expect(await db.prepare("SELECT count(*) AS n FROM pinoria_garden_actions WHERE actor_id=?").bind(userId).first()).toMatchObject({n:0});
+  const world=createCanonicalId(), instance=createCanonicalId(), pot=body.potId;
+  await db.batch([
+    db.prepare("INSERT INTO pinoria_worlds(id,world_key,display_name,world_type,status,created_by_user_id,created_at,updated_at) VALUES(?,'gardenqa','Garden QA','CORE','ACTIVE',?,?,?)").bind(world,userId,at,at),
+    db.prepare("INSERT INTO pinoria_world_instances(id,student_profile_id,world_id,display_label,status,granted_by_user_id,granted_at,created_at,updated_at) VALUES(?,?,?,'QA','LIVE',?,?,?,?)").bind(instance,student,world,userId,at,at,at),
+    db.prepare("INSERT INTO pinoria_garden_templates VALUES(?,1,'ACTIVE','GARDEN-4X5','{}',?,?)").bind(world,userId,at),
+    db.prepare("INSERT INTO pinoria_garden_items VALUES(?,'POT-QA','POT','QUANTITY')").bind(pot),
+    db.prepare("INSERT INTO pinoria_garden_item_revisions VALUES(?,1,'Pot','{}',?,?)").bind(pot,userId,at),
+    db.prepare("INSERT INTO pinoria_garden_item_heads VALUES(?,1,1)").bind(pot),
+  ]);
+  for(const [index,kind] of ["INIT","UNLOCK","UNLOCK","GRANT"].entries()){
+    const key=String(index+1).padStart(64,"0");
+    await db.prepare("INSERT INTO pinoria_garden_commands(id,world_instance_id,self_id,center_id,actor_user_id,kind,expected_version,world_version,item_id,item_revision,quantity,lane,slot,reason,key_hash,fingerprint,occurred_at) VALUES(?,?,?,?,?,?,?,1,?,?,?,?,?,'QA',?,?,?)")
+      .bind(createCanonicalId(),instance,selfId,centerId,userId,kind,index,kind==="GRANT"?pot:null,kind==="GRANT"?1:null,kind==="GRANT"?2:null,kind==="UNLOCK"?1:null,kind==="UNLOCK"?index-1:null,key,key,at).run();
+  }
+  const {gardenCatalog}=await import("../src/modules/pinoria/application/pinoria-garden-catalog");
+  const {gardenActivities}=await import("../src/modules/pinoria/application/pinoria-garden-activity");
+  const fixture={...context,environment:"staging" as const,actor:{actorType:"user" as const,actorId:userId,subject:"fixture"}};
+  const ho=gardenCatalog(db,fixture,async()=>({surface:"HO",role:"Founder",actorId:userId}),"roots");
+  const draft=await ho.write({action:"create",kind:"ACTIVITY",key:"class",name:"Class",config:{actions:["pot"]},reason:"qa",requestKey:"draft"});
+  await ho.write({action:"publish",itemId:draft.itemId,expected:1,requestKey:"pub",reason:"qa"});
+  const ops=gardenActivities(db,fixture,async()=>({surface:"BO",role:"Manager",actorId:userId,centerId}));
+  const opened=await ops.change({rootId:draft.itemId,expected:0,revision:2,enabled:true,startMs:Date.now()-60000,endMs:Date.now()+60000,requestKey:"open",reason:"qa"});
+  const mount=()=>executeTosLearningPasswordRequest(staging,{method:"POST",path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/execute",idempotencyKey:"garden-mount",body:{...body,runningClassId,teachingContextKey:lesson.teachingContextKey,windowId:opened.id,version:4}},token);
+  expect((await mount()).status).toBe(200);
+  expect((await mount()).status).toBe(200);
+  expect(await db.prepare("SELECT quantity FROM pinoria_garden_inventory WHERE self_id=? AND item_id=?").bind(selfId,pot).first()).toMatchObject({quantity:1});
   await db.prepare("DELETE FROM access_role_permissions WHERE role_id=?").bind(gardenRole).run();
   await expect(access.authorizeGardenPaActor(principal,center,proof)).rejects.toMatchObject({httpStatus:403});
-  expect((await submit(center)).status).toBe(403);
-  expect(await db.prepare("SELECT count(*) AS n FROM pinoria_garden_actions WHERE actor_id=?").bind(userId).first()).toMatchObject({n:0});
+  expect((await mount()).status).toBe(403);
+  expect(await db.prepare("SELECT count(*) AS n FROM pinoria_garden_actions WHERE actor_id=? AND self_id=? AND world_id=?").bind(userId,selfId,instance).first()).toMatchObject({n:1});
 });
