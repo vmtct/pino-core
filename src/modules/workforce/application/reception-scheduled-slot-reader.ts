@@ -84,7 +84,8 @@ export class ReceptionScheduledSlotReader {
 
     const row = await this.db.prepare(`
       SELECT a.id assignment_id,a.center_id,a.work_date,a.shift_template_id,
-        t.scope_type,t.start_local_time,t.end_local_time
+        t.scope_type,CASE WHEN a.coverage_mode='CUSTOM_RANGE' THEN substr(a.effective_start_local,12,5) ELSE t.start_local_time END AS start_local_time,
+        CASE WHEN a.coverage_mode='CUSTOM_RANGE' THEN substr(a.effective_end_local,12,5) ELSE t.end_local_time END AS end_local_time
       FROM workforce_shift_assignments a
       JOIN workforce_shift_templates t ON t.id=a.shift_template_id AND t.status='ACTIVE'
       JOIN workforce_staff_members s ON s.id=a.staff_member_id AND s.status='active'

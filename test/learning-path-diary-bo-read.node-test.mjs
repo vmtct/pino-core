@@ -14,7 +14,7 @@ const actor='018dfafb-8840-7a22-a95f-785cc68d4f05';
 function setup(){
  let enabled=true;
  const parents=[
-  {id:diary,center_id:center,path_key:path,student_id:'student-1',teaching_context_key:cls+':2026-10-20',
+  {id:diary,subscription_id:null,center_id:center,path_key:path,student_id:'student-1',teaching_context_key:cls+':2026-10-20',
    running_class_id:cls,status:'REGISTERED',interest:null,notes:null,difficulty:null,draft_saved_at:null,version:2},
   {id:other,center_id:center,path_key:otherPath,student_id:'student-2',teaching_context_key:cls+':2026-10-20',
    running_class_id:cls,status:'REGISTERED',interest:null,notes:null,difficulty:null,draft_saved_at:null,version:1},
@@ -46,6 +46,8 @@ test('BO list uses Core Diary truth and omits unauthorized Path',async()=>{
  const h=setup(),res=await h.run('GET','learning/path-diaries?centerId='+center+'&localDate=2026-10-20');
  assert.equal(res.status,200);assert.equal(res.body.data.diaries.length,1);
  assert.equal(res.body.data.diaries[0].id,diary);
+ assert.equal(res.body.data.diaries[0].subscriptionLinked,false);
+ assert.equal(Object.hasOwn(res.body.data.diaries[0],"subscription_id"),false);
  assert.equal(h.resources[0].res.centerId,center);assert.equal(h.resources[0].res.pathId,path);
  assert.equal(h.resources[0].perm,'session.roster.view');
 });

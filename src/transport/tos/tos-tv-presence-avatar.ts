@@ -26,7 +26,6 @@ export const TV_AVATAR_FRAME="pinoria/tv-policies/house-ambient/avatar-frame";
 export const TV_AVATAR_MEDIA="pinoria/tv-policies/house-ambient/avatar-frame/media";
 export const TV_AVATAR_FRAME_V2=TV_AVATAR_FRAME+"/v2";
 export const TV_AVATAR_MEDIA_V2=TV_AVATAR_FRAME_V2+"/media";
-const CANTHO_QA_CENTER="01a208c1-8909-7aee-891b-109558e986f9";
 type Slot=typeof SELF_EQUIPMENT_SLOTS[number];
 const denied=():never=>{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"TV avatar viewer denied",category:"forbidden",httpStatus:403});};
 const invalid=():never=>{throw new DomainError({code:ErrorCode.InvalidInput,message:"Exact TV presence and frame required",category:"validation",httpStatus:400});};
@@ -43,7 +42,7 @@ export function parseTvPresenceAvatar(request:TosLearningRequest):Parsed|null {
  if(Object.keys(q).length!==keys.length||Object.keys(q).some(k=>!keys.includes(k))||
   typeof q.centerId!=="string"||!isCanonicalId(q.centerId)||typeof q.selfId!=="string"||!isCanonicalId(q.selfId)||
   typeof q.sourceId!=="string"||!isCanonicalId(q.sourceId)||typeof q.policyRef!=="string")return invalid();
- if(q.centerId!==CANTHO_QA_CENTER||parseHouseAmbientInstanceRef(q.policyRef)?.centerId!==q.centerId)return denied();
+ if(parseHouseAmbientInstanceRef(q.policyRef)?.centerId!==q.centerId)return denied();
  if(!((q.actorType==="LEARNER"&&q.sourceType==="STUDENT_VISIT")||(q.actorType==="STAFF"&&q.sourceType==="TIMEKEEPING_SESSION")))return invalid();
  const scope:TvPresenceAvatarScope={centerId:parseCanonicalId<"center">(q.centerId),selfId:parseCanonicalId<"pinoria_self">(q.selfId),sourceId:parseCanonicalId(q.sourceId),actorType:q.actorType,sourceType:q.sourceType};
  if(!media)return{scope,policyRef:q.policyRef,...(v2?{version:2 as const}:{}),media:null};

@@ -78,6 +78,15 @@ describe("PAP-2794 MIG-TBD no-unit independent Sale activation proof",()=>{
     const sale=await billing.createSale(ctx(),legacyInput("2"));
     expect(sale.purchasedUnits).toBe(24);
   });
+  it("PAP-1351 keeps explicit sessions independent of compatibility units",async()=>{
+    const input={...legacyInput("2"),idempotencyKeyHash:"d5".repeat(32),purchasedSessions:19};
+    await expect(billing.createSale(ctx(),{...input,purchasedSessions:0})).rejects.toThrow("positive contractual count");
+    const sale=await billing.createSale(ctx(),input);
+    expect(sale.purchasedUnits).toBe(24);
+    expect((await billing.createSale(ctx(),input)).subscriptionId).toBe(sale.subscriptionId);
+    expect(await db.prepare("SELECT purchased_sessions,consumed_sessions,remaining_sessions FROM subscription_diary_usage WHERE id=?")
+      .bind(sale.subscriptionId).first()).toMatchObject({purchased_sessions:19,consumed_sessions:0,remaining_sessions:19});
+  });
   it("admits atomic exact contract, audit and receipt with zero unit writes and exact replay",async()=>{
     const c=candidate(),before=await counts();
     await db.batch(c.statements);
@@ -89,6 +98,17 @@ describe("PAP-2794 MIG-TBD no-unit independent Sale activation proof",()=>{
     const replay=await billing.createSale(ctx(),{...legacyInput("3"),idempotencyKeyHash:c.key,requestFingerprint:c.fingerprint});
     expect(replay).toMatchObject({subscriptionId:c.subscriptionId,purchasedUnits:null,saleContract:{cadence:2,termWeeks:12,plannedSessions:24},bill:{collectedAmountMinor:0}});
     expect(await counts()).toEqual(after);
+  });
+  it("PAP-1351 snapshots actual purchased sessions independently from schedule and replay",async()=>{
+    const input={...legacyInput("c"),idempotencyKeyHash:"c5".repeat(32),purchasedSessions:19};
+    for(const purchasedSessions of [0,-1,1.5,Number.MAX_SAFE_INTEGER+1]){
+      await expect(billing.createContractualSale(ctx(),{...input,purchasedSessions})).rejects.toThrow("positive contractual count");
+    }
+    const sale=await billing.createContractualSale(ctx(),input);
+    expect(sale).toMatchObject({purchasedUnits:null,saleContract:{plannedSessions:24}});
+    expect(await billing.createContractualSale(ctx(),input)).toEqual(sale);
+    expect(await db.prepare("SELECT purchased_sessions,lifecycle FROM subscriptions WHERE id=?")
+      .bind(sale.subscriptionId).first()).toMatchObject({purchased_sessions:19,lifecycle:"ACTIVE"});
   });
   it("service candidate creates one independent Sale and replays without any new unit movement",async()=>{
     const input={...legacyInput("4"),itemDiscountMinor:100000,billDiscountMinor:100000};
@@ -327,7 +347,7 @@ describe("PAP-2794 composed BO Sale cutover",()=>{
    expect(directory?.status).toBe(200);
    const rows=(directory!.body as {data:{items:{id:string;historicalBalance:number|null;effectiveAvailableUnits:number|null;contractualEndsOn:string|null}[]}}).data.items;
    expect(rows.find(row=>row.id===oldId)).toMatchObject({id:oldId,historicalBalance:null,effectiveAvailableUnits:null});
-   expect(rows.find(row=>row.id===newId)).toMatchObject({id:newId,historicalBalance:null,effectiveAvailableUnits:null,contractualEndsOn:ends});
+   expect(rows.find(row=>row.id===newId)).toMatchObject({id:newId,historicalBalance:null,effectiveAvailableUnits:null,contractualEndsOn:ends,diaryUsage:{purchasedSessions:null,consumedSessions:0,remainingSessions:null}});
    const detail:BoAccessRequest={method:"GET",path:"subscriptions/"+oldId+"/center-detail",resource:{centerId:center}};
    expect(await read(detail)).toMatchObject({status:200,body:{data:{id:oldId,effectiveAvailableUnits:null}}});
    await expect(read({...detail,resource:{centerId:createCanonicalId<"center">()}})).rejects.toMatchObject({httpStatus:404});

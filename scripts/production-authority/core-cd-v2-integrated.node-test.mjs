@@ -38,7 +38,15 @@ test('pinned workflow census exactly regenerates all source files',()=>{
  const added=files.filter(f=>addedNames.has(f.name));
  const inv=buildWorkflowInventory('d19408beaf13deaa66b873160b38f27dbabd7eb2',files.filter(f=>!addedNames.has(f.name)));
  assert.equal(inv.rows.length,171);
- assert.deepEqual(inv,JSON.parse(read('ops/core-cd-v2/source-workflow-census.json')));
+ // PAP-2958 TOS Tiếp Tân. Preserve the historical census and pin only the
+ // reviewed Staging bootstrap change. All other bytes and classifications stay exact.
+ const baseline=JSON.parse(read('ops/core-cd-v2/source-workflow-census.json'));
+ const stagingName='staging-runtime-secret-bootstrap.yml';
+ const stagingRow=baseline.rows.find(row=>row.name===stagingName);
+ assert.deepEqual(stagingRow,{name:stagingName,sha256:'d47bfdfb03cd9ef43aefa640751b5a3fab3dd6a08fa726f986d20844ba5fa39e',tags:['EFFECT','INDIRECT'],reviewClass:'STAGING_CI_REVIEW'});
+ const expectedRows=baseline.rows.map(row=>row.name===stagingName
+  ? {...row,sha256:'aff2de9034b26228b402b0d7f7ab8e6556eb1a97bedea0359faeacaa62436b77'} : row);
+ assert.deepEqual(inv,{...baseline,rows:expectedRows});
  assert.deepEqual(buildWorkflowInventory(S(),added).rows,[
   {name:'core-cdv2-m4-bootstrap.yml',sha256:'283861d1ac2b423fecdc43dc8aecda583ee46284b155b62cb6a546b48524b612',tags:['EFFECT','INDIRECT'],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'core-cdv2-m4c-policy-review.yml',sha256:'2155e66ee8aadf3709a3c1495f7aca005120bfaad1dc2d8c47f7b062c1da6890',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},

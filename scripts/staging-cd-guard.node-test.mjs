@@ -2152,3 +2152,20 @@ test("PAP-2920 admits only exact custom hours migration after exact 0228", () =>
   assert.throws(() => run({ ...sources, [predecessor]: sources[predecessor] + "\n-- drift" }, ledger), exact);
   assert.throws(() => run(sources, ledger.slice(0, -1)), exact);
 });
+
+test("PAP-1351 admits only exact subscription consumption migration after exact 0230", () => {
+  const dir = new URL("../migrations/", import.meta.url);
+  const name = "0231_subscription_diary_consumption.sql";
+  const sources = Object.fromEntries(readdirSync(dir).filter(file => file.endsWith(".sql") && file <= name)
+    .map(file => [file, readFileSync(new URL(file, dir), "utf8")]));
+  const ledger = Object.keys(sources).sort().filter(file => file < name);
+  const predecessor = ledger.at(-1);
+  const exact = /requires exact PAP-1351 0231 subscription consumption admission/;
+  assert.equal(predecessor, "0230_parent_contact_channels.sql");
+  assert.deepEqual(run(sources, ledger).pending, [name]);
+  assert.equal(run(sources, [...ledger, name], "after").result, "PASS");
+  assert.throws(() => run({ ...sources, [name]: sources[name] + "\n-- drift" }, ledger), exact);
+  assert.throws(() => run({ ...sources, [predecessor]: sources[predecessor] + "\n-- drift" }, ledger), exact);
+  assert.throws(() => run({...sources,"0232_extra.sql":"CREATE TABLE extra(id TEXT);"},ledger),exact);
+  assert.throws(() => run(sources, ledger.slice(0, -1)), exact);
+});

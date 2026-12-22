@@ -10,7 +10,7 @@ import { contractualRecurringSourceSql } from "../src/modules/participation/appl
 import { planParticipationRebuildRehearsal } from "../ops/pap2794-participation-rebuild-rehearsal";
 import { FounderEnergySeedCorrectionService, type EnergySeedCorrectionResult } from "../src/modules/wish/application/founder-energy-seed-correction-service";
 import { SubscriptionService } from "../src/modules/membership/application/subscription-service";
-import { readDiaryConsumption } from "../src/modules/membership/application/subscription-diary-consumption";
+import { readDiaryConsumption, readDiarySources } from "../src/modules/membership/application/subscription-diary-consumption";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import type { SettlementInput } from "../src/modules/participation/domain/settlement";
 import { executeFounderRequest } from "../src/transport/founder/founder-transport";
@@ -305,8 +305,8 @@ async function attendanceSeedGrants(attendanceId:CanonicalId<"attendance">){retu
 async function count(table:string):Promise<number|null>{if(!await db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name=?`).bind(table).first())return null;return Number((await db.prepare(`SELECT count(*) count FROM ${table}`).first<{count:number}>())?.count??0);}
 async function diaryAuthority(sessionId:CanonicalId<"session">){const session=await db.prepare(`SELECT path_program_id,created_by_user_id FROM sessions WHERE id=?`).bind(sessionId).first<{path_program_id:string;created_by_user_id:string}>();if(!session)throw new Error("Session missing");const existingSyllabus=await db.prepare(`SELECT id FROM syllabi WHERE path_program_id=? ORDER BY id LIMIT 1`).bind(session.path_program_id).first<{id:string}>(),existingOwner=await db.prepare(`SELECT staff_member_id FROM session_learning_owners WHERE session_id=?`).bind(sessionId).first<{staff_member_id:string}>(),at=clock().toISOString();let syllabusId=existingSyllabus?.id as CanonicalId<"syllabus">|undefined,staffId=existingOwner?.staff_member_id as CanonicalId<"staff_member">|undefined;if(!syllabusId){syllabusId=createCanonicalId<"syllabus">();await db.prepare(`INSERT INTO syllabi(id,path_program_id,title,publication_status,sort_order,version,created_at,updated_at) VALUES(?,?,?,'PUBLISHED',0,1,?,?)`).bind(syllabusId,session.path_program_id,"C1B test syllabus",at,at).run();}if(!staffId){staffId=createCanonicalId<"staff_member">();await db.batch([db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(staffId,"C1B owner",at,at),db.prepare(`INSERT INTO session_learning_owners(session_id,staff_member_id,assigned_at,assigned_by_user_id,assignment_source,updated_at,version) VALUES(?,?,?,?,'OPERATOR',?,1)`).bind(sessionId,staffId,at,session.created_by_user_id,at)]);}return{syllabusId,staffId};}
 
-describe("PAP-1351 canonical Path Diary read-only historical attribution",()=>{
-  it("partitions transfer dates, validates the occurrence key, excludes ambiguity and ignores contract-end cap and mission multiplicity",async()=>{
+describe("PAP-1351 direct Diary consumption",()=>{
+  it("counts direct links across Centers through the inclusive end date, independent of enrollment and missions",async()=>{
     const f=await fixture("pap1351-diary",3,"2026-09-08"),at=clock().toISOString();
     const other=await fixture("pap1351-foreign",2,"2026-12-01");
     const nextClass=createCanonicalId<"running_class">();
@@ -318,6 +318,11 @@ describe("PAP-1351 canonical Path Diary read-only historical attribution",()=>{
     ]);
     const diary=(cls:string|null,key:string,student=f.studentId,center=f.centerId,path=f.pathId)=>{const id=createCanonicalId<"learning_path_diary">();return{id,statement:db.prepare("INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,running_class_id,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(id,center,student,key,path,cls,at,f.userId,at,at)};};
     const start=diary(f.classId,f.classId+":2026-09-01");
+    // This suite rehearses 0222. Apply the real additive migration only inside this isolated test.
+    const consumption=rehearsal.TEST_MIGRATIONS.filter(m=>m.name==="0231_subscription_diary_consumption.sql");
+    expect(consumption).toHaveLength(1);
+    await applyD1Migrations(db,consumption);
+    await db.prepare("UPDATE subscriptions SET purchased_sessions=5 WHERE id=?").bind(f.subscriptionId).run();
     const rows=[start,diary(f.classId,f.classId+":2026-09-07"),diary(nextClass,nextClass+":2026-09-08"),diary(nextClass,nextClass+":2026-09-20"),
       diary(f.classId,f.classId+":2026-08-31"),diary(f.classId,f.classId+":2026-09-08"),diary(nextClass,nextClass+":2026-09-07"),
       diary(nextClass,nextClass+":2026-09-31"),diary(nextClass,"legacy:2026-09-15"),diary(null,"no-class:2026-09-16"),
@@ -330,9 +335,9 @@ describe("PAP-1351 canonical Path Diary read-only historical attribution",()=>{
     await db.prepare("INSERT INTO learning_path_diary_missions(id,diary_id,mission_code_snapshot,mission_name_snapshot,ordinal,assigned_at,assigned_by_user_id) VALUES(?,?,'M2','Mission two',2,?,?)").bind(createCanonicalId<"learning_path_diary_mission">(),start.id,at,f.userId).run();
     const tables=["subscriptions","enrollments","learning_path_diaries","learning_path_diary_missions","service_unit_movements","audit_events","command_receipts","bills","bill_items"];
     const snapshot=()=>Promise.all(tables.map(async table=>(await db.prepare("SELECT * FROM "+table+" ORDER BY 1").all()).results));
-    const readOnly={prepare:(sql:string)=>{if(!/^\s*WITH owner AS/i.test(sql)||/\b(?:INSERT|UPDATE|DELETE|service_unit_movements)\b/i.test(sql))throw new Error("Unexpected non-Diary read");return db.prepare(sql);},batch:()=>{throw new Error("Projection cannot batch writes");}} as unknown as D1Database;
+    const readOnly={prepare:(sql:string)=>{if(!/^\s*SELECT/i.test(sql)||/\b(?:INSERT|UPDATE|DELETE|service_unit_movements)\b/i.test(sql))throw new Error("Unexpected non-Diary read");return db.prepare(sql);},batch:()=>{throw new Error("Projection cannot batch writes");}} as unknown as D1Database;
     const before=await snapshot(),projection=()=>readDiaryConsumption(readOnly,f.subscriptionId,f.centerId);
-    expect(await projection()).toMatchObject({status:"AVAILABLE",consumedSessions:4,unallocated:7,ambiguous:0,provenance:"PATH_DIARY_HISTORICAL_ENROLLMENT"});
+    expect(await projection()).toMatchObject({status:"AVAILABLE",purchasedSessions:5,consumedSessions:6,remainingSessions:-1,overage:true,provenance:"DIRECT_DIARY_LINK"});
     expect(await projection()).toEqual(await projection());
     await expect(readDiaryConsumption(readOnly,f.subscriptionId,other.centerId)).rejects.toMatchObject({httpStatus:404});
     expect(await snapshot()).toEqual(before);
@@ -342,9 +347,12 @@ describe("PAP-1351 canonical Path Diary read-only historical attribution",()=>{
       db.prepare("UPDATE subscriptions SET lifecycle='ACTIVE',activated_at=?,updated_at=?,version=2 WHERE id=?").bind(at,at,second),
       db.prepare("INSERT INTO enrollments(id,subscription_id,running_class_id,effective_from_local_date,seat_continuity_key,created_at,updated_at,version) VALUES(?,?,?,'2026-09-08',?,?,?,1)").bind(createCanonicalId<"enrollment">(),second,nextClass,createCanonicalId<"seat_continuity">(),at,at)
     ]);
+    const sources=await readDiarySources(readOnly,f.subscriptionId,f.centerId,()=>Promise.resolve(true));
+    expect(sources.map(s=>s.day)).toEqual(["2026-09-08","2026-09-08","2026-09-07","2026-09-07","2026-09-01"]);
+    expect(sources.at(-1)?.id).toBe(start.id);
     const ambiguousBefore=await snapshot();
-    expect(await projection()).toMatchObject({consumedSessions:2,unallocated:7,ambiguous:2});
-    expect(await readDiaryConsumption(readOnly,second,f.centerId)).toMatchObject({consumedSessions:0,unallocated:7,ambiguous:2});
+    expect(await projection()).toMatchObject({consumedSessions:6,remainingSessions:-1,overage:true});
+    expect(await readDiaryConsumption(readOnly,second,f.centerId)).toMatchObject({consumedSessions:0,purchasedSessions:null,remainingSessions:null,overage:null});
     expect(await snapshot()).toEqual(ambiguousBefore);
   },120_000);
 });
