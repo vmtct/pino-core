@@ -46,6 +46,26 @@ it("PAP-2946 BO Center Operations restricts a Manager session to its assigned Ce
   const read=(centerId:string)=>executeBoAccessPasswordSession(staging,{method:"GET",path:"pinoria/garden/activities",resource:{centerId}},token);
   expect(await read(center)).toMatchObject({status:200,body:{data:[]}});
   expect((await read(other)).status).toBe(403);
+  const {gardenCatalog}=await import("../src/modules/pinoria/application/pinoria-garden-catalog");
+  const fixture={...context,environment:"staging" as const,actor:{actorType:"user" as const,actorId:userId,subject:"fixture"}};
+  const ho=gardenCatalog(db,fixture,()=>Promise.resolve({surface:"HO",role:"Founder",actorId:userId} as const),"roots");
+  const draft=await ho.write({action:"create",kind:"ACTIVITY",key:"class-bo",name:"Class",config:{actions:["pot","formation","plant","swap","replace","harvest"]},reason:"qa",requestKey:"draft-bo"});
+  await ho.write({action:"publish",itemId:draft.itemId,expected:1,requestKey:"pub-bo",reason:"qa"});
+  const open={rootId:draft.itemId,revision:2,expected:0,enabled:true,startMs:Date.now()-60000,endMs:Date.now()+60000,reason:"QA"};
+  const close={rootId:draft.itemId,revision:2,expected:1,enabled:false,reason:"QA"};
+  const change=(centerId:string,idempotencyKey:string,body:Record<string,unknown>)=>
+    executeBoAccessPasswordSession(staging,{method:"POST",path:"pinoria/garden/activities",resource:{centerId},idempotencyKey,body},token);
+  expect((await change(center,"denied-bo",open)).status).toBe(403);
+  await db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key='pinoria.garden.window'").bind(role,now).run();
+  expect((await change(other,"other-bo",open)).status).toBe(403);
+  const opened=await change(center,"open-bo",open);
+  expect(opened).toMatchObject({status:200,body:{data:{version:1}}});
+  expect(await change(center,"open-bo",open)).toMatchObject({status:200,body:{data:(opened.body as {data:unknown}).data}});
+  expect((await change(center,"open-bo",{...open,reason:"changed"})).status).toBe(409);
+  expect((await change(center,"close-bo",close)).status).toBe(200);
+  expect(await read(center)).toMatchObject({status:200,body:{data:[{version:2,enabled:0}]}});
+  await db.prepare("DELETE FROM access_role_permissions WHERE role_id=? AND permission_id IN (SELECT id FROM access_permissions WHERE permission_key='pinoria.garden.window')").bind(role).run();
+  expect((await change(center,"close-bo",close)).status).toBe(403);
   await db.prepare("DELETE FROM access_role_permissions WHERE role_id=? AND permission_id IN (SELECT id FROM access_permissions WHERE permission_key='pinoria.garden.view')").bind(role).run();
   expect((await read(center)).status).toBe(403);
 });
