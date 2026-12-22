@@ -1,4 +1,5 @@
 // PAP-2945 Sky Garden. Private HO binding only, dormant until host admission.
+import {parseCanonicalId} from "../../platform/ids/canonical-id";
 import {AuditRepository} from "../../platform/audit/audit-repository";
 import {createAuditEvent} from "../../platform/audit/audit-factory";
 import type {RequestContext} from "../../app/request-context";
@@ -46,13 +47,14 @@ export async function dispatchGardenCatalog(db:D1Database,ctx:RequestContext,acc
    if(current.changed_by===principal.userId&&current.config_json===config&&current.status===view.status&&current.layout_key===view.layoutKey&&current.revision===1)return ok(view);
    return conflict();
   }
+  if(!await db.prepare("SELECT 1 FROM pinoria_worlds WHERE id=? AND version=? AND status='ACTIVE'").bind(itemId,worldVersion).first())return conflict();
   const at=new Date().toISOString();
   await access.authorizeFounderHo(principal);
   try{
    await db.batch([
     db.prepare("INSERT INTO pinoria_garden_templates(world_id,revision,status,layout_key,config_json,changed_by,updated_at) VALUES((SELECT COALESCE((SELECT id FROM pinoria_worlds WHERE id=? AND version=? AND status='ACTIVE'),'')),1,'ACTIVE','GARDEN-4X5',?,?,?)")
       .bind(itemId,worldVersion,config,principal.userId,at),
-    new AuditRepository(db).prepareAppend(createAuditEvent(ctx,"GARDEN_TEMPLATE_ACTIVATED","pinoria_world",itemId,{worldVersion,reason},undefined,at))
+    new AuditRepository(db).prepareAppend(createAuditEvent(ctx,"GARDEN_TEMPLATE_ACTIVATED","pinoria_world",parseCanonicalId<"pinoria_world">(itemId),{worldVersion,reason},undefined,at))
    ]);
   }catch(error){
    if(error instanceof Error&&/constraint failed: pinoria_garden_templates.world_id|FOREIGN KEY constraint failed/.test(error.message))return conflict();
