@@ -22,4 +22,18 @@ it("loads Garden items and roots through the private HO Founder session",async()
     }
     expect(Array.isArray(body.data)).toBe(true);
   }
+  const world="01991234-4567-7123-8123-0123456789ab";
+  const at=new Date().toISOString();
+  const actor=await new StaffPasswordService(db,pepper).resolve(token);
+  await db.prepare("INSERT INTO pinoria_worlds(id,world_key,display_name,world_type,status,created_by_user_id,created_at,updated_at) VALUES(?,'qa-garden-template','QA Garden','OTHER','ACTIVE',?,?,?)").bind(world,actor.userId,at,at).run();
+  const path="pinoria/garden/templates/"+world;
+  const activate=(worldVersion:number,reason="QA Garden")=>executeHoWorldPasswordSession(staging,{
+    method:"POST",path,idempotencyKey:"qa-garden-template",body:{worldVersion,reason}
+  },token);
+  expect((await activate(2)).status).toBe(409);
+  expect((await activate(1)).status).toBe(200);
+  expect((await activate(1)).status).toBe(200);
+  expect((await activate(1,"changed")).status).toBe(409);
+  const result=await executeHoWorldPasswordSession(staging,{method:"GET",path},token);
+  expect(result.body).toMatchObject({data:{worldId:world,revision:1,status:"ACTIVE",layoutKey:"GARDEN-4X5"}});
 });
