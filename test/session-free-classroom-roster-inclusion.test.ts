@@ -315,3 +315,37 @@ describe("PAP-798 — TOS Core roster inclusion independent of Session",()=>{
     expect(await auditCount(id)).toBe(1);
   });
 });
+
+describe("PAP-2917 — class-authorized Pathway Student directory",()=>{
+  it("checks the actual class, occurrence and teacher, then reflects durable membership",async()=>{
+    const f=await fixture("p2917-class");
+    const other=await fixture("p2917-other");
+    const teacher=await user("p2917-teacher",["session.evidence.submit"],f.centerId);
+    const reader=await user("p2917-reader",["session.roster.view"],f.centerId);
+    const find=(actor:AccessPrincipal,extra:Record<string,unknown>={})=>
+      executeTosLearningAsPrincipal(env,{
+        method:"GET",path:"classroom/roster-candidates",
+        body:{projection:"PATHWAY_STUDENTS",centerId:f.centerId,runningClassId:f.classId,
+          localDate:day,query:"outside-schedule",...extra},
+      },actor);
+    expect((await find(reader)).status).toBe(403);
+    expect((await find(teacher,{centerId:other.centerId})).status).toBe(404);
+    expect((await find(teacher,{centerId:other.centerId,runningClassId:other.classId})).status).toBe(403);
+    expect((await find(teacher,{localDate:"2026-09-03"})).status).toBe(404);
+    expect((await find(teacher,{query:"  "})).status).toBe(400);
+    expect((await find(teacher,{offset:-1})).status).toBe(400);
+    const check=async(canAdd:boolean)=>{
+      const response=await find(teacher);
+      expect(response.status).toBe(200);
+      const data=(response.body as {data:{items:Array<{id:string}>}}).data;
+      expect(data.items.find(item=>item.id===f.studentId)).toEqual({
+        kind:"STUDENT",id:f.studentId,name:"Outside-schedule Student",age:null,gender:null,canAdd,
+      });
+    };
+    const before=await count("classroom_roster_inclusions");
+    await check(true);
+    expect(await count("classroom_roster_inclusions")).toBe(before);
+    expect((await executeTosLearningAsPrincipal(env,command(f,unique("p2917")),teacher)).status).toBe(201);
+    await check(false);
+  });
+});

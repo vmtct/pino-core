@@ -1,3 +1,4 @@
+import {classroomDirectory} from "../../modules/participation/domain/classroom-directory";
 import {readSubscriptionUnitWriteMode} from "../../modules/membership/application/subscription-unit-runtime-mode";
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
@@ -110,6 +111,35 @@ export async function dispatchDayOfLearningTransport(env:Env,context:RequestCont
     await permit(access,principal,surface,"session.evidence.submit",{
       centerId,pathId:id<"path_program">(actual.path_program_id),runningClassId,
     });
+    // PAP-2917: preserve the existing picker unless a caller explicitly requests an occurrence.
+    if(body.projection === "PATHWAY_STUDENTS"){
+      const localDate=localDateValue(body.localDate);
+      if(typeof body.query!=="string"||!body.query.trim()||body.query.length>100)
+        invalid("A classroom search name is required");
+      const offset=integer(body.offset??0,0);
+      if(offset>Number.MAX_SAFE_INTEGER-256)invalid("Invalid directory offset");
+      const day=await new SessionFreeClassroomTodayService(db).projectDay({
+        centerId,localDate,asOfEffectiveInstant:new Date().toISOString(),
+      });
+      const lesson=day.occurrences.find(item=>item.runningClassId===runningClassId);
+      if(!lesson||lesson.occurrence.pathProgramId!==actual.path_program_id)notFound("Classroom occurrence");
+      const present=new Set<string>(lesson.roster.map(member=>member.studentProfileId));
+      // SQLite lower() is ASCII-only. Fold in bounded server-side windows. The
+      // next offset advances over source rows even when a window has no matches.
+      const limit=256;
+      const rows=(await db.prepare(
+        "SELECT id, person_id, display_name, gender FROM student_profile_identity_view "+
+        "WHERE status='ACTIVE' ORDER BY id LIMIT ? OFFSET ?",
+      ).bind(limit+1,offset).all<{
+        id:string;person_id:string;display_name:string;gender:"MALE"|"FEMALE"|null;
+      }>()).results;
+      const candidates=rows.slice(0,limit).map(row=>({
+        kind:"STUDENT" as const,studentProfileId:row.id,personId:row.person_id,
+        name:row.display_name,gender:row.gender,age:null,
+      }));
+      const items=classroomDirectory(candidates,candidates.filter(row=>present.has(row.studentProfileId)),body.query);
+      return ok({centerId,runningClassId,localDate,items,nextOffset:rows.length>limit?offset+limit:null});
+    }
     const query=typeof body.query==="string"?body.query.trim().slice(0,100):"";
     const offset=Number(body.offset??0);
     if(!Number.isSafeInteger(offset)||offset<0||offset>10000)
