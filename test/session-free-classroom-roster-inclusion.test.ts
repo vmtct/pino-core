@@ -375,7 +375,7 @@ describe("PAP-2917 — class-authorized Pathway Student directory",()=>{
     expect(second.nextOffset).toBeNull();
     expect((await page(512)).items).toEqual([]);
   });
-  it("shows inactive students read-only, hides archived profiles and rejects direct inclusion",async()=>{
+  it("admits inactive students once without reactivation or enrollment and hides archived profiles",async()=>{
     const f=await fixture("p2917-stopped");
     const teacher=await user("p2917-stopped-teacher",["session.evidence.submit"],f.centerId);
     const search=async()=>{
@@ -388,10 +388,17 @@ describe("PAP-2917 — class-authorized Pathway Student directory",()=>{
       return (response.body as {data:{items:Array<{id:string}>}}).data.items.find(item=>item.id===f.studentId);
     };
     await db.prepare("UPDATE student_profiles SET status='INACTIVE' WHERE id=?").bind(f.studentId).run();
-    expect(await search()).toMatchObject({canAdd:false,disabledReason:"INACTIVE"});
+    expect(await search()).toMatchObject({canAdd:true});
     const before=await count("classroom_roster_inclusions");
-    expect((await executeTosLearningAsPrincipal(env,command(f,unique("stopped")),teacher)).status).toBe(400);
-    expect(await count("classroom_roster_inclusions")).toBe(before);
+    const enrollments=()=>db.prepare("SELECT COUNT(*) AS n FROM enrollments").first<number>("n");
+    const prior=await enrollments();
+    const add=command(f,unique("stopped"));
+    expect((await executeTosLearningAsPrincipal(env,add,teacher)).status).toBe(201);
+    await executeTosLearningAsPrincipal(env,add,teacher);
+    expect(await count("classroom_roster_inclusions")).toBe(before+1);
+    expect(await search()).toMatchObject({canAdd:false});
+    expect(await enrollments()).toBe(prior);
+    expect(await db.prepare("SELECT status FROM student_profiles WHERE id=?").bind(f.studentId).first<string>("status")).toBe("INACTIVE");
     await db.prepare("UPDATE student_profiles SET status='ARCHIVED' WHERE id=?").bind(f.studentId).run();
     expect(await search()).toBeUndefined();
   });

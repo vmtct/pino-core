@@ -135,9 +135,9 @@ export class ClassroomRosterInclusionService {
       invalid("The recurring classroom occurrence is not available", 409);
     }
     const existingStudent = await this.db.prepare(
-      "SELECT id FROM student_profile_identity_view WHERE id=? AND status='ACTIVE'",
+      "SELECT id FROM student_profile_identity_view WHERE id=? AND status IN ('ACTIVE','INACTIVE')",
     ).bind(input.studentProfileId).first();
-    if (!existingStudent) invalid("Active Student Profile is required");
+    if (!existingStudent) invalid("A non-archived Student Profile is required");
 
     // Same natural identity, with or without the same Idempotency-Key:
     // return the original inclusion, preserving one immutable audit fact.
