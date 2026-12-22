@@ -213,7 +213,7 @@ export class DisplayPlatformService {
     if(result.results.length!==1) return null;
     return {sessionId:result.results[0]!.session_id,deviceId:result.results[0]!.device_id};
   }
-  async runtimeContext(token:string, displayId:string){
+  async runtimeContext(token:string, displayId:string, touch=true){
     const id=parseCanonicalId<"display_definition">(displayId),tokenHash=await sha256(requiredToken(token)),now=new Date().toISOString();
     const row=await this.db.prepare(`
       SELECT s.id session_id,s.device_id,s.status session_status,s.started_at,s.expires_at,s.last_seen_at,
@@ -226,14 +226,14 @@ export class DisplayPlatformService {
     if(!row) forbidden("TV runtime session is invalid");
     if(row.session_status!=="ACTIVE" || row.status!=="ACTIVE") forbidden("TV runtime session is inactive");
     if(row.device_id && row.device_status!=="ACTIVE"){
-      await this.db.prepare(`UPDATE display_runtime_sessions SET status='ENDED',ended_at=? WHERE id=? AND status='ACTIVE'`).bind(now,row.session_id).run();
+      if(touch) await this.db.prepare(`UPDATE display_runtime_sessions SET status='ENDED',ended_at=? WHERE id=? AND status='ACTIVE'`).bind(now,row.session_id).run();
       forbidden("TV runtime device is inactive");
     }
     if(row.expires_at<=now){
-      await this.db.prepare(`UPDATE display_runtime_sessions SET status='EXPIRED',ended_at=? WHERE id=? AND status='ACTIVE'`).bind(now,row.session_id).run();
+      if(touch) await this.db.prepare(`UPDATE display_runtime_sessions SET status='EXPIRED',ended_at=? WHERE id=? AND status='ACTIVE'`).bind(now,row.session_id).run();
       forbidden("TV runtime session expired");
     }
-    await this.db.prepare(`UPDATE display_runtime_sessions SET last_seen_at=? WHERE id=?`).bind(now,row.session_id).run();
+    if(touch) await this.db.prepare(`UPDATE display_runtime_sessions SET last_seen_at=? WHERE id=?`).bind(now,row.session_id).run();
     return {sessionId:row.session_id,deviceId:row.device_id,startedAt:row.started_at,expiresAt:row.expires_at,display:projectDisplay(row)};
   }
 

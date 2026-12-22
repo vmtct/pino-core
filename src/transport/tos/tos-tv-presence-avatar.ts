@@ -54,7 +54,7 @@ export async function dispatchTvPresenceAvatar(env:Env,context:RequestContext,ac
  const parsed=parseTvPresenceAvatar(request);if(!parsed)return null;
  if(context.environment!=="staging"||env.APP_ENV!=="staging"||principal.externalProvider==="support"||!principal.staffMemberId||context.actor?.actorType!=="user"||context.actor.actorId!==principal.userId||context.actor.support)return denied();
  const scope=Object.freeze(parsed.scope),staffId=principal.staffMemberId,staff=new WorkforceStaffMemberAccessProofProvider(env.DB);
- const policies=new PinoriaTvProjectionPolicyService(env.DB),visibility=new PinoriaTvLogicalVisibilityService(env.DB),presence=new PinoriaPresenceService(env.DB),set=new PinoriaSelfSetService(env.DB);
+ const policies=new PinoriaTvProjectionPolicyService(env.DB),visibility=new PinoriaTvLogicalVisibilityService(env.DB);
  const authorize=async()=>{
   const current=await access.validatePrincipal(principal);
   if(current.userId!==principal.userId||current.staffMemberId!==staffId||current.externalProvider==="support")return denied();
@@ -63,6 +63,26 @@ export async function dispatchTvPresenceAvatar(env:Env,context:RequestContext,ac
   await access.authorize(current,"pinoria.tv.published.view",{centerId:scope.centerId});
   await readHouseAmbientInstance(policies,visibility,parsed.policyRef,scope.centerId);
  };
+ return readPresenceFrame(env,parsed,authorize);
+}
+
+/** A display must prove its own session on every read. A Staff session is never substituted. */
+export async function readDisplayAvatar(env:Env,query:unknown,media:boolean,resolveCenter:()=>Promise<string>){
+ if(env.APP_ENV!=="staging"||typeof media!=="boolean")return denied();
+ const parsed=parseTvPresenceAvatar({method:"GET",path:media?TV_AVATAR_MEDIA_V2:TV_AVATAR_FRAME_V2,body:query});
+ if(!parsed||parsed.version!==2)return invalid();
+ const policies=new PinoriaTvProjectionPolicyService(env.DB);
+ const visibility=new PinoriaTvLogicalVisibilityService(env.DB);
+ const authorize=async()=>{
+  if(await resolveCenter()!==parsed.scope.centerId)return denied();
+  await readHouseAmbientInstance(policies,visibility,parsed.policyRef,parsed.scope.centerId);
+ };
+ return (await readPresenceFrame(env,parsed,authorize)).body;
+}
+
+async function readPresenceFrame(env:Env,parsed:Parsed,authorize:()=>Promise<void>){
+ const scope=Object.freeze(parsed.scope);
+ const presence=new PinoriaPresenceService(env.DB),set=new PinoriaSelfSetService(env.DB);
  const boundAuthorize=async()=>{await authorize();if(!hasTvPresenceAvatarSource(await presence.snapshot(scope.centerId),scope))return unavailable();};
  const readSelf=async()=>{await boundAuthorize();const s=await set.read(scope.selfId,scope.centerId);if(s.selfId!==scope.selfId||s.base.selfId!==scope.selfId)return unavailable();return s;};
  if(parsed.version===2){
