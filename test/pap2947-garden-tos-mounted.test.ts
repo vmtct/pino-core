@@ -186,6 +186,17 @@ it("PAP-2947 TOS PA Execution Center "+assignedCenterLabel+" rechecks Center, as
   expect((await act(9,"plant",{slot:"1.1",seed,revision:1})).status).toBe(200);
   expect((await act(10,"swap",{slot:"1.1",to:"1.2"})).status).toBe(200);
   expect(await snapshot()).toMatchObject({status:200,body:{data:{version:11,team:{formation:{version:1,lanes:[{lane:1,expertId:expert}]}},potStock:[{itemId:pot,quantity:1}],pots:{"1.1":{itemId:pot,revision:1}},emptySlots:["1.1"],seeds:[{itemId:seed,quantity:1}],placements:[{slot:"1.2",seed,canHarvest:false}]}}});
+  // Use the occupied slot and the last valid seed. A rejected replacement must
+  // preserve both the exact plant and the available inventory in each Center.
+  const beforeReplacement=await snapshot();
+  const attemptReplacement=(version:number,confirmLoss:boolean)=>executeTosLearningPasswordRequest(staging,{
+    method:"POST",path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/execute",
+    idempotencyKey:"garden-replace-"+version+"-"+String(confirmLoss),
+    body:{...replaceBody,slot:"1.2",seed,version,confirmLoss}},token);
+  expect((await attemptReplacement(11,false)).status).toBe(400);
+  expect((await snapshot()).body).toEqual(beforeReplacement.body);
+  expect((await attemptReplacement(10,true)).status).toBe(409);
+  expect((await snapshot()).body).toEqual(beforeReplacement.body);
   expect((await act(11,"replace",{slot:"1.2",seed,revision:1,confirmLoss:true})).status).toBe(200);
   vi.setSystemTime(activeTime+2000);
   expect(await snapshot()).toMatchObject({status:200,body:{data:{version:12,placements:[{slot:"1.2",canHarvest:true}]}}});
