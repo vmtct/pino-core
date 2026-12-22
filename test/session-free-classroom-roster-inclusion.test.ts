@@ -348,4 +348,31 @@ describe("PAP-2917 — class-authorized Pathway Student directory",()=>{
     expect((await executeTosLearningAsPrincipal(env,command(f,unique("p2917")),teacher)).status).toBe(201);
     await check(false);
   });
+  it("continues after an empty window and finds an unenrolled student by accentless name",async()=>{
+    const f=await fixture("p2917-window");
+    const teacher=await user("p2917-window-teacher",["session.evidence.submit"],f.centerId);
+    const ids=Array.from({length:257},()=>createCanonicalId<"student_profile">()).sort();
+    const target=ids[256]!;
+    const insert=db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,6,'YEAR_MONTH','ACTIVE',?,?,1)");
+    for(let i=0;i<ids.length;i+=32){
+      await db.batch(ids.slice(i,i+32).map(id=>
+        insert.bind(id,id===target?"Đỗ Ánh P2917":"Window filler",at,at)));
+    }
+    const page=async(offset:number)=>{
+      const response=await executeTosLearningAsPrincipal(env,{
+        method:"GET",path:"classroom/roster-candidates",
+        body:{projection:"PATHWAY_STUDENTS",centerId:f.centerId,runningClassId:f.classId,
+          localDate:day,query:"do anh p2917",offset},
+      },teacher);
+      expect(response.status).toBe(200);
+      return (response.body as {data:{items:Array<{id:string}>,nextOffset:number|null}}).data;
+    };
+    const first=await page(0);
+    expect(first.items).toEqual([]);
+    expect(first.nextOffset).toBe(256);
+    const second=await page(first.nextOffset!);
+    expect(second.items).toEqual([expect.objectContaining({id:target,canAdd:true})]);
+    expect(second.nextOffset).toBeNull();
+    expect((await page(512)).items).toEqual([]);
+  });
 });
