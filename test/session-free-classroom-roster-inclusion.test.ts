@@ -375,4 +375,24 @@ describe("PAP-2917 — class-authorized Pathway Student directory",()=>{
     expect(second.nextOffset).toBeNull();
     expect((await page(512)).items).toEqual([]);
   });
+  it("shows inactive students read-only, hides archived profiles and rejects direct inclusion",async()=>{
+    const f=await fixture("p2917-stopped");
+    const teacher=await user("p2917-stopped-teacher",["session.evidence.submit"],f.centerId);
+    const search=async()=>{
+      const response=await executeTosLearningAsPrincipal(env,{
+        method:"GET",path:"classroom/roster-candidates",
+        body:{projection:"PATHWAY_STUDENTS",centerId:f.centerId,runningClassId:f.classId,
+          localDate:day,query:"outside-schedule"},
+      },teacher);
+      expect(response.status).toBe(200);
+      return (response.body as {data:{items:Array<{id:string}>}}).data.items.find(item=>item.id===f.studentId);
+    };
+    await db.prepare("UPDATE student_profiles SET status='INACTIVE' WHERE id=?").bind(f.studentId).run();
+    expect(await search()).toMatchObject({canAdd:false,disabledReason:"INACTIVE"});
+    const before=await count("classroom_roster_inclusions");
+    expect((await executeTosLearningAsPrincipal(env,command(f,unique("stopped")),teacher)).status).toBe(400);
+    expect(await count("classroom_roster_inclusions")).toBe(before);
+    await db.prepare("UPDATE student_profiles SET status='ARCHIVED' WHERE id=?").bind(f.studentId).run();
+    expect(await search()).toBeUndefined();
+  });
 });

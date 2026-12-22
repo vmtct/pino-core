@@ -128,16 +128,18 @@ export async function dispatchDayOfLearningTransport(env:Env,context:RequestCont
       // next offset advances over source rows even when a window has no matches.
       const limit=256;
       const rows=(await db.prepare(
-        "SELECT id, person_id, display_name, gender FROM student_profile_identity_view "+
-        "WHERE status='ACTIVE' ORDER BY id LIMIT ? OFFSET ?",
+        "SELECT id, person_id, display_name, gender, status FROM student_profile_identity_view "+
+        "WHERE status IN ('ACTIVE','INACTIVE') ORDER BY id LIMIT ? OFFSET ?",
       ).bind(limit+1,offset).all<{
-        id:string;person_id:string;display_name:string;gender:"MALE"|"FEMALE"|null;
+        status:"ACTIVE"|"INACTIVE";id:string;person_id:string;display_name:string;gender:"MALE"|"FEMALE"|null;
       }>()).results;
+      const inactive=new Set(rows.filter(row=>row.status==="INACTIVE").map(row=>row.id));
       const candidates=rows.slice(0,limit).map(row=>({
         kind:"STUDENT" as const,studentProfileId:row.id,personId:row.person_id,
         name:row.display_name,gender:row.gender,age:null,
       }));
-      const items=classroomDirectory(candidates,candidates.filter(row=>present.has(row.studentProfileId)),body.query);
+      const items=classroomDirectory(candidates,candidates.filter(row=>present.has(row.studentProfileId)),body.query)
+        .map(item=>inactive.has(item.id)?{...item,canAdd:false,disabledReason:"INACTIVE" as const}:item);
       return ok({centerId,runningClassId,localDate,items,nextOffset:rows.length>limit?offset+limit:null});
     }
     const query=typeof body.query==="string"?body.query.trim().slice(0,100):"";
