@@ -1,4 +1,6 @@
 // PAP-2945 Sky Garden. Private HO binding only, dormant until host admission.
+import {AuditRepository} from "../../platform/audit/audit-repository";
+import {createAuditEvent} from "../../platform/audit/audit-factory";
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
@@ -12,7 +14,7 @@ function invalid():never{
 }
 export async function dispatchGardenCatalog(db:D1Database,ctx:RequestContext,access:AccessService,
  principal:AccessPrincipal,req:BoAccessRequest,enabled=false){
- const route=/^pinoria\/garden\/(items|roots)(?:\/([a-z0-9-]+)(?:\/(publish|retire))?)?$/.exec(req.path);
+ const route=/^pinoria\/garden\/(items|roots|templates)(?:\/([a-z0-9-]+)(?:\/(publish|retire))?)?$/.exec(req.path);
  if(!route||!enabled||ctx.environment!=="staging")return null;
  const actor=ctx.actor;
  if(principal.externalProvider!=="local_password"||actor?.actorType!=="user"||actor.support||actor.actorId!==principal.userId)
@@ -25,6 +27,39 @@ export async function dispatchGardenCatalog(db:D1Database,ctx:RequestContext,acc
  const [, ,itemId,operation]=route;
  const ok=(data:unknown)=>({status:200,body:{data}});
  if(itemId&&!/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(itemId))invalid();
+ if(route[1]==="templates"){
+  if(!itemId||operation)invalid();
+  const read=()=>db.prepare("SELECT world_id,revision,status,layout_key,config_json,changed_by FROM pinoria_garden_templates WHERE world_id=?").bind(itemId)
+    .first<{world_id:string;revision:number;status:string;layout_key:string;config_json:string;changed_by:string}>();
+  const current=await read();
+  const view={worldId:itemId,revision:1,status:"ACTIVE",layoutKey:"GARDEN-4X5"};
+  if(req.method==="GET")return ok(current?{worldId:itemId,revision:current.revision,status:current.status,layoutKey:current.layout_key}:null);
+  const body=req.body,key=req.idempotencyKey?.trim();
+  if(req.method!=="POST"||!body||typeof body!=="object"||Array.isArray(body)||!key||key.length>160)invalid();
+  const {reason,worldVersion}=body as Record<string,unknown>;
+  if(Object.keys(body).length!==2||typeof reason!=="string"||!reason.trim()||reason.length>1000||
+     typeof worldVersion!=="number"||!Number.isSafeInteger(worldVersion)||worldVersion<1)invalid();
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([itemId,worldVersion,key,reason])));
+  const config=JSON.stringify({activation:Array.from(new Uint8Array(digest))});
+  const conflict=():never=>{throw new DomainError({code:ErrorCode.Conflict,message:"Check World and Garden revisions",category:"conflict",httpStatus:409});};
+  if(current){
+   if(current.changed_by===principal.userId&&current.config_json===config&&current.status===view.status&&current.layout_key===view.layoutKey&&current.revision===1)return ok(view);
+   return conflict();
+  }
+  const at=new Date().toISOString();
+  await access.authorizeFounderHo(principal);
+  try{
+   await db.batch([
+    db.prepare("INSERT INTO pinoria_garden_templates(world_id,revision,status,layout_key,config_json,changed_by,updated_at) VALUES((SELECT COALESCE((SELECT id FROM pinoria_worlds WHERE id=? AND version=? AND status='ACTIVE'),'')),1,'ACTIVE','GARDEN-4X5',?,?,?)")
+      .bind(itemId,worldVersion,config,principal.userId,at),
+    new AuditRepository(db).prepareAppend(createAuditEvent(ctx,"GARDEN_TEMPLATE_ACTIVATED","pinoria_world",itemId,{worldVersion,reason},undefined,at))
+   ]);
+  }catch(error){
+   if(error instanceof Error&&/constraint failed: pinoria_garden_templates.world_id|FOREIGN KEY constraint failed/.test(error.message))return conflict();
+   throw error;
+  }
+  return ok(view);
+ }
  if(req.method==="GET"&&!operation){
   if(!itemId)return ok(await api.list());
   const record=await api.detail(itemId);
