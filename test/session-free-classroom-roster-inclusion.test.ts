@@ -379,13 +379,20 @@ describe("PAP-2917 — class-authorized Pathway Student directory",()=>{
     const f=await fixture("p2917-stopped");
     const teacher=await user("p2917-stopped-teacher",["session.evidence.submit"],f.centerId);
     const search=async()=>{
-      const response=await executeTosLearningAsPrincipal(env,{
-        method:"GET",path:"classroom/roster-candidates",
-        body:{projection:"PATHWAY_STUDENTS",centerId:f.centerId,runningClassId:f.classId,
-          localDate:day,query:"outside-schedule"},
-      },teacher);
-      expect(response.status).toBe(200);
-      return (response.body as {data:{items:Array<{id:string}>}}).data.items.find(item=>item.id===f.studentId);
+      let offset=0;
+      for(;;){
+        const response=await executeTosLearningAsPrincipal(env,{
+          method:"GET",path:"classroom/roster-candidates",
+          body:{projection:"PATHWAY_STUDENTS",centerId:f.centerId,runningClassId:f.classId,
+            localDate:day,query:"outside-schedule",offset},
+        },teacher);
+        expect(response.status).toBe(200);
+        const {items,nextOffset}=(response.body as {data:{items:Array<{id:string}>,nextOffset:number|null}}).data;
+        const found=items.find(item=>item.id===f.studentId);
+        if(found||nextOffset===null)return found;
+        expect(nextOffset).toBeGreaterThan(offset);
+        offset=nextOffset;
+      }
     };
     await db.prepare("UPDATE student_profiles SET status='INACTIVE' WHERE id=?").bind(f.studentId).run();
     expect(await search()).toMatchObject({canAdd:true});

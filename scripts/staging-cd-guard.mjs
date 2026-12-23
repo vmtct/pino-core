@@ -12,6 +12,14 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
   // PAP-1351 Subscription consumption. Staging clone rehearsal: 29 subscriptions, 2 Diaries, zero FK violations.
+  "0243_classroom_inactive_manual_inclusion.sql": Object.freeze({
+    sha256: "b2cfab6c723d90f5388ea06e8da97f9fc95057a7c26422d2d06bc0dfe58f82c3",
+    previousHead: "0242_running_class_flexible_window.sql",
+  }),
+  "0242_running_class_flexible_window.sql": Object.freeze({
+    sha256: "951a768b2a63cca53452691dfc91ca44088416bc3458a766f0965b93fe2dfb88",
+    previousHead: "0241_pinoria_garden_showcase.sql",
+  }),
   "0231_subscription_diary_consumption.sql": Object.freeze({
     sha256: "325bf9a4372ca382c42f131ee826ced46ad924fb08f09c899f99671c342e63be",
     previousHead: "0230_parent_contact_channels.sql",
@@ -573,7 +581,30 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     /^DROP\s+TRIGGER\s+IF\s+EXISTS\s+pinoria_character_loadout_update_learner_guard$/i,
     /^ALTER\s+TABLE\s+[a-z_]\w*\s+ADD\s+COLUMN\s+[a-z_]/i
   ];
+  // PAP-2965: one complete Staging wave, pinned to the audited 0231 predecessor.
+  const gardenRegistry = {
+    "0231_subscription_diary_consumption.sql": "325bf9a4372ca382c42f131ee826ced46ad924fb08f09c899f99671c342e63be",
+    "0232_pinoria_garden_manual_foundation.sql": "82cba84bf151797162031125b1fd34e39b84518975bd8c74bab3f3db98aafc7f",
+    "0233_pinoria_garden_lifecycle.sql": "8fca1457c9a22048ee3bf6499c7052a9475db0e13ee7eb0943f2ca8dfff0cae9",
+    "0234_pinoria_garden_catalog.sql": "3c9c1aa0332dda8ff0b3b191526ac890b6b135346e259dd066f88e0593cec38f",
+    "0235_pinoria_garden_roots.sql": "12b88fce862414adfe86337c4f15e1be278760f0f9d387eb4e7e5a61ae88924b",
+    "0236_pinoria_garden_activity.sql": "8f6c5794bbe53113a000258676ba8280bc98b4e9cc1c382d846138e9ff8fff9d",
+    "0237_pinoria_garden_formation.sql": "61a4fa3872623022c1d8bae16a2eccbb31f75594388b74a80b8756264812908b",
+    "0238_pinoria_garden_environment.sql": "f631e3dcaddaf7a824a22cd34f52f4b51c8a49792a1a5d19a3f96c30313370d1",
+    "0239_pinoria_garden_creation.sql": "65b49cfb74a9710d2c4c23c64e3be5c42641862de7b240e338132260d2a13c54",
+    "0240_pinoria_garden_journal.sql": "3ae559be69990a8510101fcd55a338008b1c014f4032b53bccf2e3bc6893c979",
+    "0241_pinoria_garden_showcase.sql": "db577057899382b6200392bb85f3f85f6836865caf3fc9e4f759aa918ca625be"
+  };
+  const [gardenBase,...gardenWave] = Object.keys(gardenRegistry).sort();
+  const gardenPending = pending.some(file => gardenWave.includes(file));
+  if (gardenPending && !(mode === "before" && appliedNames.at(-1) === gardenBase &&
+      pending.length === gardenWave.length && gardenWave.every((file,i) => file === pending[i]) &&
+      Object.entries(gardenRegistry).every(([file,digest]) =>
+        createHash("sha256").update(String(migrationSources[file])).digest("hex") === digest))) {
+    fail("requires exact PAP-2965 Sky Garden 0232-0241 admission");
+  }
   for (const file of pending) {
+    if (gardenWave.includes(file)) continue;
     const contents=String(migrationSources[file]);
     const withoutComments=contents.replace(/\/\*[\s\S]*?\*\//g,"").replace(/^\s*--[^\n]*$/gm,"").trim();
     const statements=withoutComments.split(";").map(s=>s.trim()).filter(Boolean);
@@ -644,6 +675,18 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     // PAP-2474: exact migration and predecessor bytes; never generic DDL admission.
     // PAP-2796: pin exact Stage 1 SQL and predecessor; no generic admission.
     // PAP-2850: preserve the exact applied predecessor and immutable SQL bytes.
+    if (file === "0243_classroom_inactive_manual_inclusion.sql") {
+      if (pending.length === 1 && isAdmittedStructuralMigration(file, contents, appliedNames, pending) &&
+          createHash("sha256").update(String(migrationSources["0242_running_class_flexible_window.sql"])).digest("hex") ===
+            "951a768b2a63cca53452691dfc91ca44088416bc3458a766f0965b93fe2dfb88") continue;
+      fail("requires exact PAP-2917 classroom inclusion admission: " + file);
+    }
+    if (file === "0242_running_class_flexible_window.sql") {
+      if (pending.length === 1 && isAdmittedStructuralMigration(file, contents, appliedNames, pending) &&
+          createHash("sha256").update(String(migrationSources["0241_pinoria_garden_showcase.sql"])).digest("hex") ===
+            "db577057899382b6200392bb85f3f85f6836865caf3fc9e4f759aa918ca625be") continue;
+      fail("requires exact PAP-1037 flexible window admission: " + file);
+    }
     if (file === "0231_subscription_diary_consumption.sql") {
       if (pending.length === 1 && isAdmittedStructuralMigration(file, contents, appliedNames, pending) &&
           createHash("sha256").update(String(migrationSources["0230_parent_contact_channels.sql"])).digest("hex") ===
