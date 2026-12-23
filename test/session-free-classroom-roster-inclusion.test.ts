@@ -315,3 +315,98 @@ describe("PAP-798 — TOS Core roster inclusion independent of Session",()=>{
     expect(await auditCount(id)).toBe(1);
   });
 });
+
+describe("PAP-2917 — class-authorized Pathway Student directory",()=>{
+  it("checks the actual class, occurrence and teacher, then reflects durable membership",async()=>{
+    const f=await fixture("p2917-class");
+    const other=await fixture("p2917-other");
+    const teacher=await user("p2917-teacher",["session.evidence.submit"],f.centerId);
+    const reader=await user("p2917-reader",["session.roster.view"],f.centerId);
+    const find=(actor:AccessPrincipal,extra:Record<string,unknown>={})=>
+      executeTosLearningAsPrincipal(env,{
+        method:"GET",path:"classroom/roster-candidates",
+        body:{projection:"PATHWAY_STUDENTS",centerId:f.centerId,runningClassId:f.classId,
+          localDate:day,query:"outside-schedule",...extra},
+      },actor);
+    expect((await find(reader)).status).toBe(403);
+    expect((await find(teacher,{centerId:other.centerId})).status).toBe(404);
+    expect((await find(teacher,{centerId:other.centerId,runningClassId:other.classId})).status).toBe(403);
+    expect((await find(teacher,{localDate:"2026-09-03"})).status).toBe(404);
+    expect((await find(teacher,{query:"  "})).status).toBe(400);
+    expect((await find(teacher,{offset:-1})).status).toBe(400);
+    const check=async(canAdd:boolean)=>{
+      const response=await find(teacher);
+      expect(response.status).toBe(200);
+      const data=(response.body as {data:{items:Array<{id:string}>}}).data;
+      expect(data.items.find(item=>item.id===f.studentId)).toEqual({
+        kind:"STUDENT",id:f.studentId,name:"Outside-schedule Student",age:null,gender:null,canAdd,
+      });
+    };
+    const before=await count("classroom_roster_inclusions");
+    await check(true);
+    expect(await count("classroom_roster_inclusions")).toBe(before);
+    expect((await executeTosLearningAsPrincipal(env,command(f,unique("p2917")),teacher)).status).toBe(201);
+    await check(false);
+  });
+  it("continues after an empty window and finds an unenrolled student by accentless name",async()=>{
+    const f=await fixture("p2917-window");
+    const teacher=await user("p2917-window-teacher",["session.evidence.submit"],f.centerId);
+    const ids=Array.from({length:257},()=>createCanonicalId<"student_profile">()).sort();
+    const target=ids[256]!;
+    const insert=db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,6,'YEAR_MONTH','ACTIVE',?,?,1)");
+    for(let i=0;i<ids.length;i+=32){
+      await db.batch(ids.slice(i,i+32).map(id=>
+        insert.bind(id,id===target?"Đỗ Ánh P2917":"Window filler",at,at)));
+    }
+    const page=async(offset:number)=>{
+      const response=await executeTosLearningAsPrincipal(env,{
+        method:"GET",path:"classroom/roster-candidates",
+        body:{projection:"PATHWAY_STUDENTS",centerId:f.centerId,runningClassId:f.classId,
+          localDate:day,query:"do anh p2917",offset},
+      },teacher);
+      expect(response.status).toBe(200);
+      return (response.body as {data:{items:Array<{id:string}>,nextOffset:number|null}}).data;
+    };
+    const first=await page(0);
+    expect(first.items).toEqual([]);
+    expect(first.nextOffset).toBe(256);
+    const second=await page(first.nextOffset!);
+    expect(second.items).toEqual([expect.objectContaining({id:target,canAdd:true})]);
+    expect(second.nextOffset).toBeNull();
+    expect((await page(512)).items).toEqual([]);
+  });
+  it("admits inactive students once without reactivation or enrollment and hides archived profiles",async()=>{
+    const f=await fixture("p2917-stopped");
+    const teacher=await user("p2917-stopped-teacher",["session.evidence.submit"],f.centerId);
+    const search=async()=>{
+      let offset=0;
+      for(;;){
+        const response=await executeTosLearningAsPrincipal(env,{
+          method:"GET",path:"classroom/roster-candidates",
+          body:{projection:"PATHWAY_STUDENTS",centerId:f.centerId,runningClassId:f.classId,
+            localDate:day,query:"outside-schedule",offset},
+        },teacher);
+        expect(response.status).toBe(200);
+        const {items,nextOffset}=(response.body as {data:{items:Array<{id:string}>,nextOffset:number|null}}).data;
+        const found=items.find(item=>item.id===f.studentId);
+        if(found||nextOffset===null)return found;
+        expect(nextOffset).toBeGreaterThan(offset);
+        offset=nextOffset;
+      }
+    };
+    await db.prepare("UPDATE student_profiles SET status='INACTIVE' WHERE id=?").bind(f.studentId).run();
+    expect(await search()).toMatchObject({canAdd:true});
+    const before=await count("classroom_roster_inclusions");
+    const enrollments=()=>db.prepare("SELECT COUNT(*) AS n FROM enrollments").first<number>("n");
+    const prior=await enrollments();
+    const add=command(f,unique("stopped"));
+    expect((await executeTosLearningAsPrincipal(env,add,teacher)).status).toBe(201);
+    await executeTosLearningAsPrincipal(env,add,teacher);
+    expect(await count("classroom_roster_inclusions")).toBe(before+1);
+    expect(await search()).toMatchObject({canAdd:false});
+    expect(await enrollments()).toBe(prior);
+    expect(await db.prepare("SELECT status FROM student_profiles WHERE id=?").bind(f.studentId).first<string>("status")).toBe("INACTIVE");
+    await db.prepare("UPDATE student_profiles SET status='ARCHIVED' WHERE id=?").bind(f.studentId).run();
+    expect(await search()).toBeUndefined();
+  });
+});
