@@ -66,8 +66,13 @@ it("PAP-2946 BO Center Operations restricts a Manager session to its assigned Ce
   expect(opened).toMatchObject({status:200,body:{data:{version:1}}});
   expect(await change(center,"open-bo",open)).toMatchObject({status:200,body:{data:(opened.body as {data:unknown}).data}});
   expect((await change(center,"open-bo",{...open,reason:"changed"})).status).toBe(409);
+  await ho.write({action:"update",itemId:draft.itemId,expected:2,name:"Class revised",config:{actions:["plant","harvest"]},reason:"qa",requestKey:"update-bo"});
+  await ho.write({action:"publish",itemId:draft.itemId,expected:3,reason:"qa",requestKey:"republish-bo"});
+  expect(await read(center)).toMatchObject({status:200,body:{data:[{version:1,revision:2,name:"Class",enabled:1}]}});
   expect((await change(center,"close-bo",close)).status).toBe(200);
-  expect(await read(center)).toMatchObject({status:200,body:{data:[{version:2,enabled:0}]}});
+  expect(await read(center)).toMatchObject({status:200,body:{data:[{version:2,revision:4,name:"Class revised",enabled:0}]}});
+  expect((await change(center,"reopen-bo",{...open,revision:4,expected:2})).status).toBe(200);
+  expect(await read(center)).toMatchObject({status:200,body:{data:[{version:3,revision:4,enabled:1}]}});
   await db.prepare("DELETE FROM access_role_permissions WHERE role_id=? AND permission_id IN (SELECT id FROM access_permissions WHERE permission_key='pinoria.garden.window')").bind(role).run();
   expect((await change(center,"close-bo",close)).status).toBe(403);
   await db.prepare("DELETE FROM access_role_permissions WHERE role_id=? AND permission_id IN (SELECT id FROM access_permissions WHERE permission_key='pinoria.garden.view')").bind(role).run();
