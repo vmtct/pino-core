@@ -4,6 +4,7 @@ import { AccessService } from "../../modules/access-control/application/access-s
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
+import { dispatchGardenCatalog } from "./pinoria-garden-catalog-transport";
 import { dispatchHoWorldTransport } from "./pinoria-world-transport";
 import { dispatchHoPersonTransport } from "./person-directory-transport";
 import { dispatchHoLearningSpaceRead } from "./learning-space-read-transport";
@@ -20,7 +21,8 @@ export async function executeHoWorldPasswordSession(env:Env,request:BoAccessRequ
     const access=new AccessService(env.DB);
     await access.validatePrincipal(principal);
     const actorContext={...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
-    const response=await dispatchHoProductPlan(env,actorContext,access,principal,request,true)??await dispatchHoLearningSpaceWrite(env,actorContext,access,principal,request,true)??await dispatchHoLearningSpaceRead(env,actorContext,access,principal,request,true)??await dispatchHoPersonTransport(env,access,principal,request)??await dispatchHoWorldTransport(env,actorContext,access,principal,request);
+    const response=await dispatchGardenCatalog(env.DB,actorContext,access,principal,request,env.APP_ENV==="staging")
+      ??await dispatchHoProductPlan(env,actorContext,access,principal,request,true)??await dispatchHoLearningSpaceWrite(env,actorContext,access,principal,request,true)??await dispatchHoLearningSpaceRead(env,actorContext,access,principal,request,true)??await dispatchHoPersonTransport(env,access,principal,request)??await dispatchHoWorldTransport(env,actorContext,access,principal,request);
     if(!response)throw new DomainError({code:ErrorCode.NotFound,message:"HO World route not found",category:"not_found",httpStatus:404});
     return{status:response.status,body:response.body,requestId:context.requestId};
   }catch(error){

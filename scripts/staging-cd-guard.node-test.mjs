@@ -2169,3 +2169,23 @@ test("PAP-1351 admits only exact subscription consumption migration after exact 
   assert.throws(() => run({...sources,"0232_extra.sql":"CREATE TABLE extra(id TEXT);"},ledger),exact);
   assert.throws(() => run(sources, ledger.slice(0, -1)), exact);
 });
+
+test("PAP-2965 Sky Garden admits only the audited complete Staging wave", () => {
+  const dir = new URL("../migrations/", import.meta.url);
+  const names = readdirSync(dir).filter(n => n.endsWith(".sql") && n <= "0241_pinoria_garden_showcase.sql").sort();
+  const sources = Object.fromEntries(names.map(n => [n,readFileSync(new URL(n,dir),"utf8")]));
+  const ledger = names.filter(n => n < "0232");
+  const wave = names.slice(ledger.length);
+  assert.equal(wave.length,10);
+  assert.deepEqual(run(sources,ledger).pending,wave);
+  assert.equal(run(sources,names,"after").result,"PASS");
+  const exact = /requires exact PAP-2965/;
+  for(const n of [ledger.at(-1),...wave]){
+    assert.throws(()=>run({...sources,[n]:sources[n]+"\n-- drift"},ledger),exact);
+  }
+  assert.throws(()=>run(sources,[...ledger,wave[0]]),exact);
+  assert.throws(()=>run({...sources,"0242_extra.sql":"CREATE TABLE extra(id TEXT);"},ledger),exact);
+  const incomplete = {...sources};
+  delete incomplete[wave[4]];
+  assert.throws(()=>run(incomplete,ledger),exact);
+});

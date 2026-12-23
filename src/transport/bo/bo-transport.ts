@@ -43,6 +43,7 @@ import { dispatchPinoriaWardSetTransport } from "./pinoria-ward-set-transport";
 import { dispatchPinoriaOnboardingTransport } from "./pinoria-onboarding-transport";
 import { dispatchPinoriaWardLearnerTransport } from "./pinoria-ward-learner-transport";
 import { dispatchPinoriaWorldTransport } from "./pinoria-world-transport";
+import { dispatchGardenOperations } from "./pinoria-garden-operations";
 import { dispatchAvatarWorldScoped } from "./world-avatar-scoped-transport";
 import { dispatchToppiEnrollmentTransport } from "./toppi-enrollment-transport";
 import { dispatchWebCmsTransport } from "./web-cms-transport";
@@ -251,6 +252,15 @@ async function executeBoWithPrincipal(
     if(stagingFixture)return{status:stagingFixture.status,body:stagingFixture.body,requestId:context.requestId};
     const walkin=await dispatchBoOpenStudioWalkin(env,access,principal,request);
     if(walkin)return{status:walkin.status,body:walkin.body,requestId:context.requestId};
+    if (passwordSession && context.environment === "staging" && path.startsWith("pinoria/garden/")) {
+      const garden = await dispatchGardenOperations(env.DB, actorContext, principal, {...request, path},
+        async (user, centerId, action) => {
+          const keys = {read:"view", INIT:"initialize", GRANT:"grant", UNLOCK:"unlock", window:"window"} as const;
+          const role = await access.authorizeGardenOperation(user, centerId, keys[action]);
+          return {role, centerId, actorId:user.userId, surface:"BO" as const};
+        }, true);
+      if (garden) return {status:garden.status, body:garden.body, requestId:context.requestId};
+    }
     // PAP-2153 / PNR-WORLD: exact selected-Center routes use only the real password session and canonical ACL.
     // Production remains unadmitted; compatibility principals cannot fall through to the legacy global route.
     const avatarWorld = await dispatchAvatarWorldScoped(env,actorContext,access,principal,request,

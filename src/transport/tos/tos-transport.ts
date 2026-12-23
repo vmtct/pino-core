@@ -1,3 +1,4 @@
+import {dispatchGardenPasswordRequest} from "./pinoria-garden-execution";
 import {dispatchMissionLessonRuntime} from "../mission-lesson-runtime";
 import {dispatchTosPlsWishRuntime} from "./pls-wish-runtime";
 import {dispatchGuestHouseVisitCandidate,GUEST_HOUSE_VISIT_ROUTE_PREFIX} from "./guest-house-visit-transport-candidate";
@@ -67,13 +68,13 @@ export async function executeTosLearningStaffPinRequest(env:Env,request:TosLearn
   return executeWithPrincipal(env,request,async()=>staffPinService(env).resolve(token));
 }
 export async function executeTosLearningPasswordRequest(env:Env,request:TosLearningRequest,token:string,waitUntil?:GiftWaitUntil):Promise<TosLearningResponse>{
-  return executeWithPrincipal(env,request,async()=>new StaffPasswordService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(token),undefined,waitUntil);
+  return executeWithPrincipal(env,request,async()=>new StaffPasswordService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(token),undefined,waitUntil,true);
 }
 export async function executeTosLearningSupportRequest(env:Env,request:TosLearningRequest,token:string):Promise<TosLearningResponse>{
   return executeWithPrincipal(env,request,null,token);
 }
 
-async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:((access:AccessService)=>Promise<AccessPrincipal>)|null,supportToken?:string,waitUntil?:GiftWaitUntil):Promise<TosLearningResponse>{
+async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:((access:AccessService)=>Promise<AccessPrincipal>)|null,supportToken?:string,waitUntil?:GiftWaitUntil,passwordSession=false):Promise<TosLearningResponse>{
   let context=createRequestContext(env.APP_ENV);
   try{
     preflightAccessRuntime(env.DB,context);
@@ -93,6 +94,10 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const tvVisibility=await dispatchTosTvLogicalVisibility(env,access,principal,request,proof);
     if(tvVisibility)return{status:tvVisibility.status,body:tvVisibility.body,requestId:context.requestId};
     const operatorContext=support?context:{...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+    if(passwordSession && !support && context.environment==="staging"){
+      const garden=await dispatchGardenPasswordRequest(env.DB,operatorContext,access,principal,proof,request);
+      if(garden)return {status:garden.status,body:garden.body,requestId:context.requestId};
+    }
     const tvAvatar=await dispatchTvPresenceAvatar(env,operatorContext,access,principal,request);
     if(tvAvatar)return{status:tvAvatar.status,body:tvAvatar.body,requestId:context.requestId};
     // PAP-2768: exact Station command and TV read routes. Never dispatch a worker from a client route.

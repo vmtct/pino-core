@@ -36,7 +36,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(approved.filter(([, p]) => p.length === 0)).toHaveLength(1);
     const catalog = projectPermissionCatalog(PERMISSION_REGISTRY);
     // PAP-1768 Parent adds key #169; PAP-1650 PNR-TV adds published-only key #170, no role grant.
-    expect(catalog).toHaveLength(229); // PAP-2958 adds Center-only reception lookup and submission.
+    expect(catalog).toHaveLength(235); // PAP-2947 TOS PA Execution adds one Center-only Garden key.
     for (const key of ["staff.registration.view","staff.registration.review","student.custom_attribute.manage","identity.parent_custom_attribute.manage"]) {
       expect(catalog.find(p=>p.key===key)).toMatchObject({surfaceApplicability:"BO",allowedScopes:["CENTER"],applicablePlatforms:null});
     }
@@ -53,13 +53,13 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     // Keep UI applicability null until PAP-1847 consumer evidence is verified.
     // PAP-1844: Core intake is implemented, but the BO Team consumer has not shipped;
     // preserve null until verified runtime source/consumer evidence is available.
-    expect(catalog.filter((p) => p.applicablePlatforms === null).map((p) => p.key)).toEqual(["global_tag.association.manage", "global_tag.definition.view", "global_tag.definition.manage", "pinoria.self.nickname.manage", "identity.person.ho_view", "identity.mytime_guest.view", "identity.mytime_guest.create", "identity.mytime_guest.edit", "identity.parent.edit", "identity.parent_custom_attribute.manage", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "staff.timekeeping.photo.view", "staff.registration.view", "staff.registration.review", "workforce.reception.intake.submit_self", "workforce.reception.intake.lookup_self", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "workforce.reception.bypass.enter_self", "workforce.reception.bypass.history_self", "workforce.reception.bypass.seal_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "delivery.checklist.ho_view", "delivery.checklist.ho_manage", "delivery.class_checklist.view", "delivery.class_checklist.manage", "pinoria.tv.published.view", "pinoria.student_house.gift.resolve", "pinoria.tv.dressing.view", "pinoria.guest_house_visit.view", "pinoria.guest_house_visit.manage", "student.custom_attribute.manage", "student.intake.create_center", "learning.mytime_workshop.ho_view", "learning.mytime_workshop.ho_manage", "learning.mytime_workshop.bo_view", "learning.mytime_workshop_participation.bo_manage", "learning.mission.lesson_mapping.edit", "learning.mission.lesson.read", "piner.post.view", "piner.post.create", "piner.post.edit", "piner.post.submit", "piner.post.diary.compose", "piner.post.ho_view", "piner.post.ho_manage"]);
+    expect(catalog.filter((p) => p.applicablePlatforms === null).map((p) => p.key)).toEqual(["global_tag.association.manage", "global_tag.definition.view", "global_tag.definition.manage", "pinoria.self.nickname.manage", "identity.person.ho_view", "identity.mytime_guest.view", "identity.mytime_guest.create", "identity.mytime_guest.edit", "identity.parent.edit", "identity.parent_custom_attribute.manage", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "staff.timekeeping.photo.view", "staff.registration.view", "staff.registration.review", "workforce.reception.intake.submit_self", "workforce.reception.intake.lookup_self", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "workforce.reception.bypass.enter_self", "workforce.reception.bypass.history_self", "workforce.reception.bypass.seal_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "delivery.checklist.ho_view", "delivery.checklist.ho_manage", "delivery.class_checklist.view", "delivery.class_checklist.manage", "pinoria.tv.published.view", "pinoria.student_house.gift.resolve", "pinoria.tv.dressing.view", "pinoria.guest_house_visit.view", "pinoria.guest_house_visit.manage", "pinoria.garden.view", "pinoria.garden.initialize", "pinoria.garden.grant", "pinoria.garden.unlock", "pinoria.garden.window", "pinoria.garden.execute", "student.custom_attribute.manage", "student.intake.create_center", "learning.mytime_workshop.ho_view", "learning.mytime_workshop.ho_manage", "learning.mytime_workshop.bo_view", "learning.mytime_workshop_participation.bo_manage", "learning.mission.lesson_mapping.edit", "learning.mission.lesson.read", "piner.post.view", "piner.post.create", "piner.post.edit", "piner.post.submit", "piner.post.diary.compose", "piner.post.ho_view", "piner.post.ho_manage"]);
     expect(catalog.filter((p) => p.applicablePlatforms?.length === 0)).toHaveLength(1);
   });
 
   it("preserves exact feature-owned Checklist, Reception bypass and check-in photo capabilities without classifying or granting them",()=>{
     const catalog=projectPermissionCatalog(PERMISSION_REGISTRY);
-    expect(new Set(catalog.map(p=>p.key)).size).toBe(229);
+    expect(new Set(catalog.map(p=>p.key)).size).toBe(235);
     for(const [key,accessKind,scope] of [
       ["delivery.checklist.ho_view","read","GLOBAL"],["delivery.checklist.ho_manage","mutation","GLOBAL"],
       ["delivery.class_checklist.view","read","CENTER"],["delivery.class_checklist.manage","mutation","CENTER"],
@@ -197,7 +197,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     });
     const classifiedNone = catalog.find((row) => row.key === "identity.staging_affiliation_fixture.manage");
     expect(classifiedNone?.applicablePlatforms).toEqual([]);
-    expect(catalog.filter((row) => row.applicablePlatforms === null).map((row) => row.key)).toEqual(["global_tag.association.manage", "global_tag.definition.view", "global_tag.definition.manage", "pinoria.self.nickname.manage", "identity.person.ho_view", "identity.mytime_guest.view", "identity.mytime_guest.create", "identity.mytime_guest.edit", "identity.parent.edit", "identity.parent_custom_attribute.manage", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "staff.timekeeping.photo.view", "staff.registration.view", "staff.registration.review", "workforce.reception.intake.submit_self", "workforce.reception.intake.lookup_self", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "workforce.reception.bypass.enter_self", "workforce.reception.bypass.history_self", "workforce.reception.bypass.seal_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "delivery.checklist.ho_view", "delivery.checklist.ho_manage", "delivery.class_checklist.view", "delivery.class_checklist.manage", "pinoria.tv.published.view", "pinoria.student_house.gift.resolve", "pinoria.tv.dressing.view", "pinoria.guest_house_visit.view", "pinoria.guest_house_visit.manage", "student.custom_attribute.manage", "student.intake.create_center", "learning.mytime_workshop.ho_view", "learning.mytime_workshop.ho_manage", "learning.mytime_workshop.bo_view", "learning.mytime_workshop_participation.bo_manage", "learning.mission.lesson_mapping.edit", "learning.mission.lesson.read", "piner.post.view", "piner.post.create", "piner.post.edit", "piner.post.submit", "piner.post.diary.compose", "piner.post.ho_view", "piner.post.ho_manage"]);
+    expect(catalog.filter((row) => row.applicablePlatforms === null).map((row) => row.key)).toEqual(["global_tag.association.manage", "global_tag.definition.view", "global_tag.definition.manage", "pinoria.self.nickname.manage", "identity.person.ho_view", "identity.mytime_guest.view", "identity.mytime_guest.create", "identity.mytime_guest.edit", "identity.parent.edit", "identity.parent_custom_attribute.manage", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "staff.timekeeping.photo.view", "staff.registration.view", "staff.registration.review", "workforce.reception.intake.submit_self", "workforce.reception.intake.lookup_self", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "workforce.reception.bypass.enter_self", "workforce.reception.bypass.history_self", "workforce.reception.bypass.seal_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "delivery.checklist.ho_view", "delivery.checklist.ho_manage", "delivery.class_checklist.view", "delivery.class_checklist.manage", "pinoria.tv.published.view", "pinoria.student_house.gift.resolve", "pinoria.tv.dressing.view", "pinoria.guest_house_visit.view", "pinoria.guest_house_visit.manage", "pinoria.garden.view", "pinoria.garden.initialize", "pinoria.garden.grant", "pinoria.garden.unlock", "pinoria.garden.window", "pinoria.garden.execute", "student.custom_attribute.manage", "student.intake.create_center", "learning.mytime_workshop.ho_view", "learning.mytime_workshop.ho_manage", "learning.mytime_workshop.bo_view", "learning.mytime_workshop_participation.bo_manage", "learning.mission.lesson_mapping.edit", "learning.mission.lesson.read", "piner.post.view", "piner.post.create", "piner.post.edit", "piner.post.submit", "piner.post.diary.compose", "piner.post.ho_view", "piner.post.ho_manage"]);
     expect(catalog.find((row) => row.key === "access.support.impersonate")).toMatchObject({
       surfaceApplicability: "BO",
       applicablePlatforms: ["HO"],
@@ -206,4 +206,31 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(catalog[0]?.allowedScopes).toEqual(PERMISSION_REGISTRY[0]?.allowedScopes);
     expect(catalog[0]?.allowedScopes).not.toBe(PERMISSION_REGISTRY[0]?.allowedScopes);
   });
+});
+
+it("PAP-2946 scopes Sky Garden operations to BO Center without advertising an unmounted UI", () => {
+  for (const action of ["view", "initialize", "grant", "unlock", "window"]) {
+    const key = "pinoria.garden." + action;
+    expect(PERMISSION_REGISTRY.filter(entry => entry.key === key)).toEqual([
+      expect.objectContaining({
+        allowedScopes: ["CENTER"],
+        surfaceApplicability: "BO",
+        accessKind: action === "view" ? "read" : "mutation",
+      }),
+    ]);
+    expect(applicablePlatformsForKey(key)).toBeNull();
+  }
+});
+
+it("PAP-2947 TOS PA Execution keeps Garden execution separate from BO controls and roster reads", () => {
+  const key = "pinoria.garden.execute";
+  expect(PERMISSION_REGISTRY.filter(entry => entry.key === key)).toEqual([
+    expect.objectContaining({
+      domain: "pinoria",
+      accessKind: "mutation",
+      surfaceApplicability: "TOS",
+      allowedScopes: ["CENTER"],
+    }),
+  ]);
+  expect(applicablePlatformsForKey(key)).toBeNull();
 });

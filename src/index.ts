@@ -55,6 +55,7 @@ import { WorkforceStaffMemberAccessProofProvider } from "./modules/workforce/app
 import { prepareActiveStaffMemberCommitGuard, requireActiveStaffMember } from "./modules/workforce/application/staff-record-creation";
 import { AiDataChangeSetService, type AiDataProposalInput } from "./modules/ai-data/application/ai-data-change-set-service";
 import { AiDataSnapshotService, type AiDataSnapshotRequest } from "./modules/ai-data/application/ai-data-snapshot-service";
+import { readDisplayAvatar } from "./transport/tos/tos-tv-presence-avatar";
 import { DisplayPlatformService } from "./modules/display/application/display-platform-service";
 import { bindTvRuntimeObservation, mayPersistTvRuntimeSource } from "./modules/display/domain/tv-runtime-observation";
 
@@ -379,6 +380,15 @@ export class DisplayRuntimeControlPlane extends GreenfieldGuardedEntrypoint{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
     return {data:await new PinoriaTvSocialDialogueConfigService(this.env.DB).active(this.pinoriaCenter(ctx))};
   });}
+  async avatarFrame(token:string,displayId:string,sessionId:string,query:unknown,media:boolean){
+    return this.guard(()=>readDisplayAvatar(this.env,query,media,async()=>{
+      const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId,false);
+      if(!sessionId||ctx.sessionId!==sessionId||ctx.display.id!==displayId){
+        throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"TV session mismatch",category:"forbidden",httpStatus:403});
+      }
+      return this.pinoriaCenter(ctx);
+    }));
+  }
   async snapshot(token:string,displayId:string){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
     const centerId=this.pinoriaCenter(ctx);
