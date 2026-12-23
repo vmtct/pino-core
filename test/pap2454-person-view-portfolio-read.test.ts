@@ -44,6 +44,41 @@ describe("PAP-2454 unmounted support-only portfolio adapter",()=>{
     expect(media.status).toBe(200);expect(media.headers.get("content-type")).toBe("image/png");
     expect(new Uint8Array(await media.arrayBuffer())).toEqual(new Uint8Array([1,2]));
   });
+  it("keeps a guardian linked learner distinct from the same parent's own MyTime scope",async()=>{
+    const parentPerson=id<"person">(10),parentActor=id<"parent_user">(11);
+    const linked:Authority={...base,target:{
+      selection:{personId:parentPerson,actorId:parentActor,actorKind:"PARENT",surface:"PINER",program:"AFTERSCHOOL",studentId:student},
+      readScope:{kind:"PINER_PRIVATE_PORTFOLIO",program:"AFTERSCHOOL",subjectPersonId:person,studentId:student},subjectAccessUserId:null}};
+    const own:Authority={...base,target:{
+      selection:{personId:parentPerson,actorId:parentActor,actorKind:"PARENT",surface:"PINER",program:"MYTIME",studentId:null},
+      readScope:{kind:"PINER_PRIVATE_PORTFOLIO",program:"MYTIME",subjectPersonId:parentPerson,studentId:null},subjectAccessUserId:null}};
+    const a=harness(linked),b=harness(own);
+    expect((await a.execute("GET",list)).status).toBe(200);
+    expect(a.seen).toEqual(Array(2).fill({programKey:"AFTERSCHOOL",studentId:student,personId:person}));
+    expect(a.listMyTime).not.toHaveBeenCalled();
+    expect((await b.execute("GET",list)).status).toBe(200);
+    expect(b.seen).toEqual(Array(2).fill({programKey:"MYTIME",personId:parentPerson}));
+    expect(b.listAfterschool).not.toHaveBeenCalled();
+    const bad:Authority={...own,target:{...own.target,readScope:{kind:"PINER_PRIVATE_PORTFOLIO",program:"MYTIME",subjectPersonId:person,studentId:null}}};
+    const denied=harness(bad);
+    expect((await denied.execute("GET",list)).status).toBe(403);
+    expect(denied.listMyTime).not.toHaveBeenCalled();
+    expect(denied.listAfterschool).not.toHaveBeenCalled();
+  });
+  it("withholds detail and media when authority changes after the reader returns",async()=>{
+    const operations=[{kind:"detail",postId:item.postId},{kind:"media",postId:item.postId,attachmentId:id(7),editorialVersion:8}];
+    for(const op of operations){
+      const h=harness(mytime);
+      h.requireCurrent.mockResolvedValueOnce(mytime).mockResolvedValueOnce(mytime).mockResolvedValueOnce(mytime).mockResolvedValue(afterschool);
+      const response=await h.execute("GET",op);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({error:{message:"Portfolio unavailable"}});
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(h.requireCurrent).toHaveBeenCalledTimes(4);
+      if(op.kind==="detail")expect(h.read).toHaveBeenCalledTimes(1);
+      else expect(h.readMedia).toHaveBeenCalledTimes(1);
+    }
+  });
   it("rejects unsupported method/operation and caller target or cursor overrides",async()=>{
     const h=harness();expect((await h.execute("POST",list)).status).toBe(405);
     expect(h.requireCurrent).not.toHaveBeenCalled();
