@@ -17,10 +17,12 @@ export function gardenActivities(db:D1Database,ctx:RequestContext,authorize:(mod
  return {
   async list(){
    const s=await scope("read");
-   return (await db.prepare(`SELECT w.id,w.root_id,w.revision,w.version,w.enabled,w.start_ms,w.end_ms,r.name,r.config,
+   return (await db.prepare(`SELECT w.id,w.root_id,COALESCE(latest.version,w.revision) AS revision,w.version,w.enabled,w.start_ms,w.end_ms,
+    COALESCE(latest.name,r.name) AS name,COALESCE(latest.config,r.config) AS config,
     EXISTS(SELECT 1 FROM pinoria_garden_published_roots p WHERE p.root_id=w.root_id) AS published
     FROM pinoria_garden_windows w JOIN centers c ON c.id=w.center_id AND c.status='active'
     JOIN pinoria_garden_root_versions r ON r.root_id=w.root_id AND r.version=w.revision
+    LEFT JOIN pinoria_garden_published_roots latest ON w.enabled=0 AND latest.root_id=w.root_id AND latest.kind='ACTIVITY'
     WHERE w.center_id=? AND NOT EXISTS(SELECT 1 FROM pinoria_garden_windows n WHERE n.center_id=w.center_id
     AND n.root_id=w.root_id AND n.version>w.version)
     UNION ALL
