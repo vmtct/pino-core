@@ -81,7 +81,8 @@ test("B2.2 D1 batch: PA window, capacity, lock, swap, replace, final yield, repl
  await assert.rejects(ops(center,"PA").change(open),/DENIED/);
  const opened=await ops().change(open);
  assert.deepEqual(await ops().change(open),opened);
- assert.deepEqual(await ops(otherCenter).list(),[]);
+ assert.deepEqual((await ops(otherCenter).list()).map(({root_id,id,version,enabled,start_ms,end_ms})=>
+   [root_id,id,version,enabled,start_ms,end_ms]),[[open.rootId,null,0,0,null,null]]);
  assert.equal((await ops().list())[0].id,opened.id);
  await assert.rejects(ops().change({...open,requestKey:"stale"}),/STALE_WINDOW/);
  const {dispatchGardenOperations}=await import("../src/transport/bo/pinoria-garden-operations.ts");
