@@ -22,7 +22,13 @@ export function gardenActivities(db:D1Database,ctx:RequestContext,authorize:(mod
     FROM pinoria_garden_windows w JOIN centers c ON c.id=w.center_id AND c.status='active'
     JOIN pinoria_garden_root_versions r ON r.root_id=w.root_id AND r.version=w.revision
     WHERE w.center_id=? AND NOT EXISTS(SELECT 1 FROM pinoria_garden_windows n WHERE n.center_id=w.center_id
-    AND n.root_id=w.root_id AND n.version>w.version) ORDER BY w.root_id`).bind(s.centerId).all()).results;
+    AND n.root_id=w.root_id AND n.version>w.version)
+    UNION ALL
+    SELECT NULL,p.root_id,p.version,0,0,NULL,NULL,p.name,p.config,1
+    FROM pinoria_garden_published_roots p JOIN centers c ON c.id=? AND c.status='active'
+    WHERE p.kind='ACTIVITY' AND NOT EXISTS(SELECT 1 FROM pinoria_garden_windows w
+      WHERE w.center_id=c.id AND w.root_id=p.root_id)
+    ORDER BY 2`).bind(s.centerId,s.centerId).all()).results;
   },
   async change(c:WindowChange){
    const s=await scope("write");
