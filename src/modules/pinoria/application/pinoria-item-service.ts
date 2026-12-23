@@ -9,9 +9,10 @@ import { assertAcyclicVariantLink, ItemRelationError, type ItemRelation } from "
 
 export type PinoriaItemStatus = "DRAFT" | "PUBLISHED" | "UNPUBLISHED";
 export type PinoriaItemAsset = {key:string;mimeType:"image/png"|"image/webp";byteSize:number;sha256:string};
-export interface PinoriaItemInput { key:string; displayName:string; type:"WEARABLE"|"ACCESSORY"; slot:"HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK"|"AURA_BACK"|"AURA_GROUND"|"PATH_MARK"; asset:PinoriaItemAsset; closeEyeAsset?:PinoriaItemAsset|null; positionX:number;positionY:number;scale:number;rotationDegrees:number|null; variantOfItemId?:string|null; checkInItem?:boolean; rarity?:PinoriaItemRarity|null }
+export type HeadwearLayers = {sourceSha256:string;front:PinoriaItemAsset;back:PinoriaItemAsset};
+export interface PinoriaItemInput { key:string; displayName:string; type:"WEARABLE"|"ACCESSORY"; slot:"HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK"|"AURA_BACK"|"AURA_GROUND"|"PATH_MARK"; asset:PinoriaItemAsset; headwearLayers?:HeadwearLayers|null; closeEyeAsset?:PinoriaItemAsset|null; positionX:number;positionY:number;scale:number;rotationDegrees:number|null; variantOfItemId?:string|null; checkInItem?:boolean; rarity?:PinoriaItemRarity|null }
 export interface CommandEvidence { idempotencyKeyHash:string; requestFingerprint:string }
-type Row={id:string;item_key:string;display_name:string;item_type:"WEARABLE"|"ACCESSORY"|"SET";slot:string|null;status:PinoriaItemStatus;asset_key:string|null;asset_mime_type:"image/png"|"image/webp"|null;asset_byte_size:number|null;asset_sha256:string|null;position_x:number;position_y:number;scale:number;rotation_degrees:number|null;revision:number;created_at:string;updated_at:string;published_at:string|null;unpublished_at:string|null;variant_of_item_id:string|null;check_in_item:number;effective_rarity?:unknown;effective_close_eye?:string|null};
+type Row={id:string;item_key:string;display_name:string;item_type:"WEARABLE"|"ACCESSORY"|"SET";slot:string|null;status:PinoriaItemStatus;asset_key:string|null;asset_mime_type:"image/png"|"image/webp"|null;asset_byte_size:number|null;asset_sha256:string|null;position_x:number;position_y:number;scale:number;rotation_degrees:number|null;revision:number;created_at:string;updated_at:string;published_at:string|null;unpublished_at:string|null;variant_of_item_id:string|null;check_in_item:number;effective_rarity?:unknown;effective_headwear?:string|null;effective_close_eye?:string|null};
 type Receipt={request_fingerprint:string;result_json:string};
 
 export class PinoriaItemService {
@@ -19,14 +20,14 @@ export class PinoriaItemService {
   async list(){
     const rows=await this.db.prepare(`SELECT i.*,
       ${effectiveRaritySql} effective_rarity,
-      ${effectiveCloseEyeSql} effective_close_eye,
+      ${effectiveHeadwearSql} effective_headwear,${effectiveCloseEyeSql} effective_close_eye,
       CASE WHEN i.item_type='SET' THEN (SELECT count(*) FROM pinoria_item_set_members m WHERE m.set_item_id=i.id AND m.set_revision=CASE WHEN i.status='DRAFT' THEN i.revision ELSE i.published_membership_revision END) END member_count,
       (SELECT actor_user_id FROM pinoria_item_revisions r WHERE r.item_id=i.id ORDER BY revision DESC LIMIT 1) updated_by_user_id
       FROM pinoria_items i WHERE NOT EXISTS(SELECT 1 FROM pinoria_item_revisions tomb WHERE tomb.item_id=i.id AND tomb.revision=i.revision AND json_extract(tomb.snapshot_json,'$.deletedDraft')=1) ORDER BY display_name,id`).all<Row&{starter_eligible:number;member_count:number|null;created_by_user_id:string;updated_by_user_id:string|null}>();
     return rows.results.map(row=>({...project(row),...(row.item_type==="SET"?{starterEligible:row.starter_eligible===1,memberCount:row.member_count,createdByUserId:row.created_by_user_id,updatedByUserId:row.updated_by_user_id}:{})}));
   }
   async get(id:CanonicalId<"pinoria_item">):Promise<ReturnType<typeof project>&{pendingDraft?:PinoriaItemInput&{revision:number}}>{
-    const row=await this.db.prepare(`SELECT i.*,${effectiveRaritySql} effective_rarity,${effectiveCloseEyeSql} effective_close_eye FROM pinoria_items i WHERE i.id=? AND NOT EXISTS(SELECT 1 FROM pinoria_item_revisions tomb WHERE tomb.item_id=i.id AND tomb.revision=i.revision AND json_extract(tomb.snapshot_json,'$.deletedDraft')=1)`).bind(id).first<Row>();
+    const row=await this.db.prepare(`SELECT i.*,${effectiveRaritySql} effective_rarity,${effectiveHeadwearSql} effective_headwear,${effectiveCloseEyeSql} effective_close_eye FROM pinoria_items i WHERE i.id=? AND NOT EXISTS(SELECT 1 FROM pinoria_item_revisions tomb WHERE tomb.item_id=i.id AND tomb.revision=i.revision AND json_extract(tomb.snapshot_json,'$.deletedDraft')=1)`).bind(id).first<Row>();
     if(!row)notFound();
     const current=project(row);
     // When Published, the latest UPDATED revision can carry a pending DRAFT.
@@ -51,7 +52,8 @@ export class PinoriaItemService {
     const current=await this.get(id);if(current.status==="UNPUBLISHED")conflict("Unpublished Item cannot be edited");
     const previous=current.pendingDraft??current;
     const eye=resolveCloseEyeAsset(input,previous);
-    const effective:PinoriaItemInput={...input,...(eye!==undefined?{closeEyeAsset:eye}:{}),rarity:resolveItemRarity(input.rarity,current.pendingDraft?current.pendingDraft.rarity??null:current.rarity??null),checkInItem:input.checkInItem??(current.pendingDraft?.checkInItem??current.checkInItem??false),variantOfItemId:input.variantOfItemId===undefined?(current.pendingDraft?.variantOfItemId!==undefined?current.pendingDraft.variantOfItemId:current.variantOfItemId):input.variantOfItemId};
+    const layers=resolveHeadwearLayers(input,previous);
+    const effective:PinoriaItemInput={...input,...(layers!==undefined?{headwearLayers:layers}:{}),...(eye!==undefined?{closeEyeAsset:eye}:{}),rarity:resolveItemRarity(input.rarity,current.pendingDraft?current.pendingDraft.rarity??null:current.rarity??null),checkInItem:input.checkInItem??(current.pendingDraft?.checkInItem??current.checkInItem??false),variantOfItemId:input.variantOfItemId===undefined?(current.pendingDraft?.variantOfItemId!==undefined?current.pendingDraft.variantOfItemId:current.variantOfItemId):input.variantOfItemId};
     await this.checkVariantLink(id,effective.variantOfItemId??null);
     const at=this.clock().toISOString(),next=expectedRevision+1;
     const published=current.status==="PUBLISHED";
@@ -96,6 +98,25 @@ export class PinoriaItemService {
 }
 // PAP-2087: single canonical ledger source; do not infer rarity from a pending draft or legacy catalog.
 const effectiveRaritySql=`(SELECT json_extract(r.snapshot_json,'$.rarity') FROM pinoria_item_revisions r WHERE r.item_id=i.id AND r.revision<=i.revision AND (i.status<>'PUBLISHED' OR r.action='PUBLISHED') ORDER BY r.revision DESC LIMIT 1)`;
+const effectiveHeadwearSql=(`(SELECT json_extract(r.snapshot_json,'$.headwearLayers') FROM pinoria_item_revisions r WHERE r.item_id=i.id AND r.revision<=i.revision AND (i.status<>'PUBLISHED' OR r.action='PUBLISHED') ORDER BY r.revision DESC LIMIT 1)`);
+export function resolveHeadwearLayers(input:PinoriaItemInput,previous:{asset:PinoriaItemAsset|null;headwearLayers?:HeadwearLayers|null}){
+  if(input.headwearLayers!==undefined)return input.headwearLayers;
+  if(!previous.headwearLayers)return previous.headwearLayers;
+  return input.slot==="HEADWEAR" && previous.asset?.key===input.asset.key &&
+    previous.headwearLayers.sourceSha256===input.asset.sha256 ? previous.headwearLayers : null;
+}
+export function validateHeadwearLayers(slot:string,base:PinoriaItemAsset,pair?:HeadwearLayers|null){
+  if(pair==null)return;
+  if(slot!=="HEADWEAR" || pair.sourceSha256!==base.sha256)invalid();
+  for(const a of [pair.front,pair.back]){
+    if(!a || !/^pinoria\/item\/uploads\/[a-f0-9]{64}\.png$/.test(a.key) ||
+      !/^[a-f0-9]{64}$/.test(a.sha256) || a.mimeType!=="image/png" ||
+      !Number.isSafeInteger(a.byteSize)||a.byteSize<1||a.byteSize>10485760)invalid();
+  }
+  for(const field of ["key","sha256"] as const){
+    if(new Set([base[field],pair.front[field],pair.back[field]]).size!==3)invalid();
+  }
+}
 const effectiveCloseEyeSql=`(SELECT json_extract(r.snapshot_json,'$.closeEyeAsset') FROM pinoria_item_revisions r WHERE r.item_id=i.id AND r.revision<=i.revision AND (i.status<>'PUBLISHED' OR r.action='PUBLISHED') ORDER BY r.revision DESC LIMIT 1)`;
 /** Existing clients omit this field. Preserve on geometry-only edits; never reuse an eye from a different base. */
 export function resolveCloseEyeAsset(input:PinoriaItemInput,previous:{asset:PinoriaItemAsset|null;closeEyeAsset?:PinoriaItemAsset|null}):PinoriaItemAsset|null|undefined{
@@ -103,6 +124,6 @@ export function resolveCloseEyeAsset(input:PinoriaItemInput,previous:{asset:Pino
   if(previous.closeEyeAsset==null)return previous.closeEyeAsset;
   return input.slot==="FACE"&&previous.asset?.key===input.asset.key&&previous.asset.sha256===input.asset.sha256?previous.closeEyeAsset:null;
 }
-function project(row:Row){return{id:row.id,key:row.item_key,displayName:row.display_name,type:row.item_type,slot:row.slot,status:row.status,asset:row.asset_key===null?null:{key:row.asset_key,mimeType:row.asset_mime_type!,byteSize:row.asset_byte_size!,sha256:row.asset_sha256!},positionX:row.position_x,positionY:row.position_y,scale:row.scale,rotationDegrees:row.rotation_degrees,revision:row.revision,createdAt:row.created_at,updatedAt:row.updated_at,publishedAt:row.published_at,unpublishedAt:row.unpublished_at,variantOfItemId:row.variant_of_item_id,...(row.item_type==="SET"?{}:{checkInItem:row.check_in_item===1,rarity:isPinoriaItemRarity(row.effective_rarity)?row.effective_rarity:null,...(row.slot==="FACE"&&row.effective_close_eye?{closeEyeAsset:JSON.parse(row.effective_close_eye) as PinoriaItemAsset}:{})})};}
-function validate(i:PinoriaItemInput){if(i.closeEyeAsset!=null){const a=i.closeEyeAsset;if(i.slot!=="FACE"||!/^pinoria\/item\/uploads\/[a-f0-9]{64}\.(png|webp)$/.test(a.key)||! /^[a-f0-9]{64}$/.test(a.sha256)||!["image/png","image/webp"].includes(a.mimeType)||!Number.isInteger(a.byteSize)||a.byteSize<1||a.byteSize>10485760)invalid();}if(i.rarity!==undefined&&i.rarity!==null&&!isPinoriaItemRarity(i.rarity))invalid();if(i.checkInItem!==undefined&&typeof i.checkInItem!=="boolean")invalid();if(!["WEARABLE","ACCESSORY"].includes(i.type)||!["HAIR","FACE","HEADWEAR","OUTFIT","BACK","AURA_BACK","AURA_GROUND","PATH_MARK"].includes(i.slot))invalid();if(!/^[a-z0-9][a-z0-9._-]{0,119}$/.test(i.key)||!i.displayName.trim()||i.displayName.length>160)invalid();if(!i.asset.key.startsWith("pinoria/item/uploads/")||!/^\w+\/.+/.test(i.asset.key)||!/[0-9a-f]{64}/.test(i.asset.sha256)||i.asset.byteSize<1||i.asset.byteSize>10485760)invalid();if(!Number.isFinite(i.positionX)||i.positionX<-1||i.positionX>1||!Number.isFinite(i.positionY)||i.positionY<-1||i.positionY>1||!Number.isFinite(i.scale)||i.scale<=0||i.scale>10||(i.rotationDegrees!==null&&(!Number.isFinite(i.rotationDegrees)||i.rotationDegrees<-360||i.rotationDegrees>360)))invalid();}
+function project(row:Row){return{id:row.id,key:row.item_key,displayName:row.display_name,type:row.item_type,slot:row.slot,status:row.status,asset:row.asset_key===null?null:{key:row.asset_key,mimeType:row.asset_mime_type!,byteSize:row.asset_byte_size!,sha256:row.asset_sha256!},positionX:row.position_x,positionY:row.position_y,scale:row.scale,rotationDegrees:row.rotation_degrees,revision:row.revision,createdAt:row.created_at,updatedAt:row.updated_at,publishedAt:row.published_at,unpublishedAt:row.unpublished_at,variantOfItemId:row.variant_of_item_id,...(row.item_type==="SET"?{}:{checkInItem:row.check_in_item===1,rarity:isPinoriaItemRarity(row.effective_rarity)?row.effective_rarity:null,...(row.slot==="HEADWEAR"&&row.effective_headwear?{headwearLayers:JSON.parse(row.effective_headwear) as HeadwearLayers}:{}),...(row.slot==="FACE"&&row.effective_close_eye?{closeEyeAsset:JSON.parse(row.effective_close_eye) as PinoriaItemAsset}:{})})};}
+function validate(i:PinoriaItemInput){validateHeadwearLayers(i.slot,i.asset,i.headwearLayers);if(i.closeEyeAsset!=null){const a=i.closeEyeAsset;if(i.slot!=="FACE"||!/^pinoria\/item\/uploads\/[a-f0-9]{64}\.(png|webp)$/.test(a.key)||! /^[a-f0-9]{64}$/.test(a.sha256)||!["image/png","image/webp"].includes(a.mimeType)||!Number.isInteger(a.byteSize)||a.byteSize<1||a.byteSize>10485760)invalid();}if(i.rarity!==undefined&&i.rarity!==null&&!isPinoriaItemRarity(i.rarity))invalid();if(i.checkInItem!==undefined&&typeof i.checkInItem!=="boolean")invalid();if(!["WEARABLE","ACCESSORY"].includes(i.type)||!["HAIR","FACE","HEADWEAR","OUTFIT","BACK","AURA_BACK","AURA_GROUND","PATH_MARK"].includes(i.slot))invalid();if(!/^[a-z0-9][a-z0-9._-]{0,119}$/.test(i.key)||!i.displayName.trim()||i.displayName.length>160)invalid();if(!i.asset.key.startsWith("pinoria/item/uploads/")||!/^\w+\/.+/.test(i.asset.key)||!/[0-9a-f]{64}/.test(i.asset.sha256)||i.asset.byteSize<1||i.asset.byteSize>10485760)invalid();if(!Number.isFinite(i.positionX)||i.positionX<-1||i.positionX>1||!Number.isFinite(i.positionY)||i.positionY<-1||i.positionY>1||!Number.isFinite(i.scale)||i.scale<=0||i.scale>10||(i.rotationDegrees!==null&&(!Number.isFinite(i.rotationDegrees)||i.rotationDegrees<-360||i.rotationDegrees>360)))invalid();}
 function invalid():never{throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid Pinoria Item input",category:"validation",httpStatus:400});}function notFound():never{throw new DomainError({code:ErrorCode.NotFound,message:"Pinoria Item not found",category:"not_found",httpStatus:404});}function conflict(message:string):never{throw new DomainError({code:ErrorCode.Conflict,message,category:"conflict",httpStatus:409});}

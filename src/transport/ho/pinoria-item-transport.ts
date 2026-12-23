@@ -2,7 +2,7 @@ import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import {isPinoriaItemRarity} from "../../modules/pinoria/application/pinoria-item-rarity";
-import { PinoriaItemService, resolveCloseEyeAsset, type CommandEvidence, type PinoriaItemInput, type PinoriaItemAsset } from "../../modules/pinoria/application/pinoria-item-service";
+import { PinoriaItemService, resolveHeadwearLayers, validateHeadwearLayers, type HeadwearLayers, resolveCloseEyeAsset, type CommandEvidence, type PinoriaItemInput, type PinoriaItemAsset } from "../../modules/pinoria/application/pinoria-item-service";
 import { PinoriaSetService, type PinoriaSetInput } from "../../modules/pinoria/application/pinoria-set-service";
 import { imageCanvas } from "../../modules/pinoria/domain/pinoria-item-image-canvas";
 import { R2MediaStorage } from "../../modules/media/infrastructure/r2/r2-media-storage";
@@ -29,16 +29,18 @@ export async function dispatchPinoriaItemTransport(env:Env,context:RequestContex
     await authorize(access,principal,"pinoria.item.manage");
     if(body.type==="SET")return created(await sets.create(context,principal.userId,await evidence(request,"CREATE",body,principal.userId),setInput(body)));
     const input=itemInput(body);await requireOwnedUpload(env.MEDIA,input.asset);await requirePair(env.MEDIA,input.asset,input.closeEyeAsset);
+    await requireLayers(env.MEDIA,input.slot,input.asset,input.headwearLayers);
     return created(await service.create(context,principal.userId,await evidence(request,"CREATE",body,principal.userId),input));
   }
-  const match=/^pinoria\/items\/([0-9a-f-]{36})(?:\/(publish|unpublish|delete-draft|media|draft-media|close-eye-media|draft-close-eye-media))?$/.exec(path);if(!match)return null;
+  const match=/^pinoria\/items\/([0-9a-f-]{36})(?:\/(publish|unpublish|delete-draft|media|draft-media|close-eye-media|draft-close-eye-media|(?:draft-)?headwear-(?:front|back)-media))?$/.exec(path);if(!match)return null;
   const id=canonical<"pinoria_item">(match[1]!);
   if(method==="GET"&&!match[2]){await authorize(access,principal,"pinoria.item.view");const item=await service.get(id);return ok(item.type==="SET"?await sets.get(id):item);}
-  if(method==="GET"&&(["media","draft-media","close-eye-media","draft-close-eye-media"].includes(match[2]??""))){
+  if(method==="GET"&&(["media","draft-media","close-eye-media","draft-close-eye-media","headwear-front-media","headwear-back-media","draft-headwear-front-media","draft-headwear-back-media"].includes(match[2]??""))){
     await authorize(access,principal,"pinoria.item.view");
     const item=await service.get(id);
     if(item.type==="SET")throw new DomainError({code:ErrorCode.NotFound,message:"SET owns no media asset",category:"not_found",httpStatus:404});
-    const asset=match[2]==="draft-close-eye-media"?item.pendingDraft?.closeEyeAsset:match[2]==="close-eye-media"?item.closeEyeAsset:match[2]==="draft-media"?item.pendingDraft?.asset:item.asset;
+    const layers=match[2]?.startsWith("draft-")?item.pendingDraft?.headwearLayers:item.headwearLayers;
+    const asset=match[2]?.endsWith("headwear-front-media")?layers?.front:match[2]?.endsWith("headwear-back-media")?layers?.back:match[2]==="draft-close-eye-media"?item.pendingDraft?.closeEyeAsset:match[2]==="close-eye-media"?item.closeEyeAsset:match[2]==="draft-media"?item.pendingDraft?.asset:item.asset;
     if(!asset)throw new DomainError({code:ErrorCode.NotFound,message:"Item draft media not found",category:"not_found",httpStatus:404});
     const object=await env.MEDIA.get(asset.key);
     if(!object||object.size!==asset.byteSize||object.httpMetadata?.contentType!==asset.mimeType||
@@ -53,6 +55,7 @@ export async function dispatchPinoriaItemTransport(env:Env,context:RequestContex
     await authorize(access,principal,"pinoria.item.manage");const current=await service.get(id);
     if(current.type==="SET")return ok(await sets.update(context,principal.userId,id,positive(body.expectedRevision),await evidence(request,"UPDATE",body,principal.userId),setInput(body)));
     const input=itemInput(body);await requireOwnedUpload(env.MEDIA,input.asset);await requirePair(env.MEDIA,input.asset,resolveCloseEyeAsset(input,current.pendingDraft??current));
+    await requireLayers(env.MEDIA,input.slot,input.asset,resolveHeadwearLayers(input,current.pendingDraft??current));
     return ok(await service.update(context,principal.userId,id,positive(body.expectedRevision),await evidence(request,"UPDATE",body,principal.userId),input));
   }
   if(method==="POST"&&match[2]==="delete-draft"){
@@ -66,7 +69,7 @@ export async function dispatchPinoriaItemTransport(env:Env,context:RequestContex
     const action=match[2]==="publish"?"PUBLISH" as const:"UNPUBLISH" as const;
     const proof=await evidence(request,action,body,principal.userId),revision=positive(body.expectedRevision);
     if(current.type==="SET")return ok(await sets.transition(context,principal.userId,id,revision,proof,action));
-    if(action==="PUBLISH"){const effective=current.pendingDraft??current;const asset=effective.asset;if(!asset)invalid("Item asset missing");await requireOwnedUpload(env.MEDIA,asset);await requirePair(env.MEDIA,asset,effective.closeEyeAsset);}
+    if(action==="PUBLISH"){const effective=current.pendingDraft??current;const asset=effective.asset;if(!asset)invalid("Item asset missing");await requireOwnedUpload(env.MEDIA,asset);await requirePair(env.MEDIA,asset,effective.closeEyeAsset);await requireLayers(env.MEDIA,effective.slot??"",asset,effective.headwearLayers);}
     return ok(await service.transition(context,principal.userId,id,revision,proof,action));
   }
   return null;
@@ -80,6 +83,21 @@ async function upload(env:Env,principal:AccessPrincipal,request:BoAccessRequest,
   const raced=await storage.head(objectKey);if(!raced)throw new Error("Item conditional upload returned no object");return replay(raced,fingerprint,mimeType,body.bytes.byteLength,contentHash);
 }
 async function requireOwnedUpload(bucket:R2Bucket,asset:PinoriaItemInput["asset"]){const item=await new R2MediaStorage(bucket).head(asset.key);if(!item||item.mimeType!==asset.mimeType||item.byteSize!==asset.byteSize||item.customMetadata.source!=="PNR-ITEM/V1"||item.customMetadata.contentSha256!==asset.sha256)invalid("Item asset must reference a validated PNR-ITEM/V1 upload");}
+function layerInput(value:unknown){
+  if(value===null)return null;
+  const pair=objectBody(value);
+  function read(value:unknown){
+    const a=objectBody(value);
+    return {key:string(a.key),mimeType:mime(a.mimeType),byteSize:positive(a.byteSize),sha256:string(a.sha256)};
+  }
+  return {sourceSha256:string(pair.sourceSha256),front:read(pair.front),back:read(pair.back)};
+}
+async function requireLayers(bucket:R2Bucket,slot:string,base:PinoriaItemAsset,pair?:HeadwearLayers|null){
+  if(!pair)return;
+  validateHeadwearLayers(slot,base,pair);
+  await requirePair(bucket,base,pair.front);
+  await requirePair(bucket,base,pair.back);
+}
 async function requirePair(bucket:R2Bucket,base:PinoriaItemAsset,eye?:PinoriaItemAsset|null){
   if(!eye)return;
   await requireOwnedUpload(bucket,eye);
@@ -93,11 +111,12 @@ async function requirePair(bucket:R2Bucket,base:PinoriaItemAsset,eye?:PinoriaIte
     return result;
   };
   const a=await canvas(base),b=await canvas(eye);
-  if(a.width!==b.width||a.height!==b.height)invalid("Default and Close Eye must have identical image dimensions");
+  if(a.width!==b.width||a.height!==b.height)invalid("Paired images must have identical dimensions");
 }
 async function authorize(access:AccessService,principal:AccessPrincipal,permission:Permission){await access.authorize(principal,permission,{});}
-function itemInput(body:Record<string,unknown>):PinoriaItemInput{if(body.rarity!==undefined&&body.rarity!==null&&!isPinoriaItemRarity(body.rarity))invalid("Invalid Item rarity");if(body.checkInItem!==undefined&&typeof body.checkInItem!=="boolean")invalid("Invalid Check-in Item");const asset=objectBody(body.asset);const close=body.closeEyeAsset===undefined?undefined:body.closeEyeAsset===null?null:objectBody(body.closeEyeAsset);if(close&&body.slot!=="FACE")invalid("Close Eye applies only to FACE");return{key:string(body.key),displayName:string(body.displayName),type:itemType(body.type),slot:itemSlot(body.slot),asset:{key:string(asset.key),mimeType:mime(asset.mimeType),byteSize:positive(asset.byteSize),sha256:string(asset.sha256)},...(close===undefined?{}:{closeEyeAsset:close===null?null:{key:string(close.key),mimeType:mime(close.mimeType),byteSize:positive(close.byteSize),sha256:string(close.sha256)}}),positionX:number(body.positionX),positionY:number(body.positionY),scale:number(body.scale),rotationDegrees:body.rotationDegrees===null||body.rotationDegrees===undefined?null:number(body.rotationDegrees),...(typeof body.checkInItem==="boolean"?{checkInItem:body.checkInItem}:{}),...(body.rarity===null||isPinoriaItemRarity(body.rarity)?{rarity:body.rarity}:{}),...(body.variantOfItemId===undefined?{}:{variantOfItemId:body.variantOfItemId===null?null:canonical<"pinoria_item">(string(body.variantOfItemId))})};}
+function itemInput(body:Record<string,unknown>):PinoriaItemInput{if(body.rarity!==undefined&&body.rarity!==null&&!isPinoriaItemRarity(body.rarity))invalid("Invalid Item rarity");if(body.checkInItem!==undefined&&typeof body.checkInItem!=="boolean")invalid("Invalid Check-in Item");const asset=objectBody(body.asset);const close=body.closeEyeAsset===undefined?undefined:body.closeEyeAsset===null?null:objectBody(body.closeEyeAsset);if(close&&body.slot!=="FACE")invalid("Close Eye applies only to FACE");return{...(body.headwearLayers===undefined?{}:{headwearLayers:layerInput(body.headwearLayers)}),key:string(body.key),displayName:string(body.displayName),type:itemType(body.type),slot:itemSlot(body.slot),asset:{key:string(asset.key),mimeType:mime(asset.mimeType),byteSize:positive(asset.byteSize),sha256:string(asset.sha256)},...(close===undefined?{}:{closeEyeAsset:close===null?null:{key:string(close.key),mimeType:mime(close.mimeType),byteSize:positive(close.byteSize),sha256:string(close.sha256)}}),positionX:number(body.positionX),positionY:number(body.positionY),scale:number(body.scale),rotationDegrees:body.rotationDegrees===null||body.rotationDegrees===undefined?null:number(body.rotationDegrees),...(typeof body.checkInItem==="boolean"?{checkInItem:body.checkInItem}:{}),...(body.rarity===null||isPinoriaItemRarity(body.rarity)?{rarity:body.rarity}:{}),...(body.variantOfItemId===undefined?{}:{variantOfItemId:body.variantOfItemId===null?null:canonical<"pinoria_item">(string(body.variantOfItemId))})};}
 function setInput(body:Record<string,unknown>):PinoriaSetInput{
+  if(body.headwearLayers!==undefined)invalid("SET cannot own headwear layers");
   if(body.closeEyeAsset!==undefined)invalid("SET has no Close Eye asset");
   if(body.checkInItem!==undefined)invalid("Check-in Item applies only to WEARABLE or ACCESSORY");
   if(body.rarity!==undefined)invalid("Rarity applies only to WEARABLE or ACCESSORY");

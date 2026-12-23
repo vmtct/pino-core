@@ -35,6 +35,35 @@ describe("PNR-ITEM/V1",()=>{
     const audits=await db.prepare(`SELECT action FROM audit_events WHERE subject_id=? ORDER BY occurred_at,id`).bind(item.id).all<{action:string}>();expect(audits.results.map(x=>x.action)).toEqual(expect.arrayContaining(["PINORIA_ITEM_CREATED","PINORIA_ITEM_PUBLISHED","PINORIA_ITEM_UNPUBLISHED"]));
     const columns=await db.prepare(`PRAGMA table_info(pinoria_items)`).all<{name:string}>();expect(columns.results.map(x=>x.name)).not.toContain("z_index");
   });
+  it("PAP-2974 pairs private headwear media with atomic draft and published revisions",async()=>{
+    let seed=0;
+    const fixture=(width:number,height:number)=>{const b=new Uint8Array(33);b.set([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]);const v=new DataView(b.buffer);v.setUint32(16,width);v.setUint32(20,height);b[32]=++seed;b[24]=8;b[25]=6;return b.buffer;};
+    const upload=async(key:string,bytes:ArrayBuffer)=>{const r=await call(founder,{method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap2974-upload-"+key,body:{fileName:key+".png",mimeType:"image/png",bytes}});expect(r.status).toBe(201);return (r.body as {data:{key:string;mimeType:string;byteSize:number;sha256:string}}).data;};
+    const open=await upload("open",fixture(540,540)),close=await upload("close",fixture(540,540)),replacement=await upload("replace",fixture(540,540)),wrong=await upload("wrong",fixture(2048,2048));
+    const input={key:"pap2974-pair",displayName:"Close Eye QA",type:"WEARABLE",slot:"HEADWEAR",asset:open,positionX:0,positionY:0,scale:1,rotationDegrees:null};
+    const create=(key:string,delta:Record<string,unknown>)=>call(founder,{method:"POST",path:"pinoria/items",idempotencyKey:"pap2974-"+key,body:{...input,...delta}});
+    const pair={sourceSha256:open.sha256,front:close,back:replacement};
+    expect(await create("bad-slot",{slot:"HAIR",headwearLayers:pair})).toMatchObject({status:400});
+    expect(await create("bad-size",{headwearLayers:{...pair,front:wrong}})).toMatchObject({status:400});
+    expect(await create("bad-source",{headwearLayers:{...pair,sourceSha256:wrong.sha256}})).toMatchObject({status:400});
+    expect(await create("partial",{headwearLayers:{...pair,front:null}})).toMatchObject({status:400});
+    const created=await create("create",{headwearLayers:pair});
+    expect(created).toMatchObject({status:201,body:{data:{revision:1,headwearLayers:pair}}});
+    const id=(created.body as {data:{id:string}}).data.id;
+    const path="pinoria/items/"+id;
+    const get=(suffix="")=>call(founder,{method:"GET",path:path+suffix});
+    const patch=(revision:number,key:string,delta:Record<string,unknown>)=>call(founder,{method:"PATCH",path,idempotencyKey:"pap2974-"+key,body:{...input,expectedRevision:revision,...delta}});
+    const publish=(revision:number,key:string)=>call(founder,{method:"POST",path:path+"/publish",idempotencyKey:"pap2974-"+key,body:{expectedRevision:revision}});
+    expect(await get("/headwear-back-media")).toMatchObject({status:200,body:{data:{mimeType:"image/png",byteSize:33}}});
+    expect(await get("/draft-headwear-back-media")).toMatchObject({status:404});
+    expect(await get("/headwear-front-media")).toMatchObject({status:200});
+    expect(await publish(1,"pub1")).toMatchObject({status:200,body:{data:{headwearLayers:pair}}});
+    expect(await patch(2,"calibration",{scale:.45})).toMatchObject({status:200,body:{data:{pendingDraft:{headwearLayers:pair}}}});
+    expect(await patch(2,"stale",{headwearLayers:null})).toMatchObject({status:409});
+    expect(await patch(3,"clear",{headwearLayers:null})).toMatchObject({status:200,body:{data:{headwearLayers:pair,pendingDraft:{headwearLayers:null}}}});
+    expect(await publish(4,"pub2")).toMatchObject({status:200});
+    expect((await get()).body).not.toHaveProperty("data.headwearLayers");
+  });
   it("PAP-2935 pairs private FACE media with atomic draft and published revisions",async()=>{
     const fixture=(width:number,height:number)=>{const b=new Uint8Array(33);b.set([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]);const v=new DataView(b.buffer);v.setUint32(16,width);v.setUint32(20,height);b[24]=8;b[25]=6;return b.buffer;};
     const upload=async(key:string,bytes:ArrayBuffer)=>{const r=await call(founder,{method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap2935-upload-"+key,body:{fileName:key+".png",mimeType:"image/png",bytes}});expect(r.status).toBe(201);return (r.body as {data:{key:string;mimeType:string;byteSize:number;sha256:string}}).data;};

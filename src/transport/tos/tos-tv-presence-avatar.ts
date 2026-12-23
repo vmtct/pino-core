@@ -8,7 +8,7 @@ import type { RequestContext } from "../../app/request-context";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { PinoriaPresenceService } from "../../modules/pinoria/application/pinoria-presence-service";
 import { PinoriaItemService } from "../../modules/pinoria/application/pinoria-item-service";
-import {captureTvAvatarV2,readStableTvAvatarV2,readAuthorizedTvCloseEye} from "../../modules/pinoria/application/pinoria-tv-avatar-v2";
+import {readBoundAlternate,captureTvAvatarV2,readStableTvAvatarV2,readAuthorizedTvCloseEye} from "../../modules/pinoria/application/pinoria-tv-avatar-v2";
 import { PinoriaSelfSetService } from "../../modules/pinoria/application/pinoria-self-set-service";
 import { readTvPresenceAvatarFrame, hasTvPresenceAvatarSource, type TvPresenceAvatarScope } from "../../modules/pinoria/application/pinoria-tv-presence-avatar-frame";
 import { PinoriaTvProjectionPolicyService } from "../../modules/pinoria/application/pinoria-tv-projection-policy-service";
@@ -30,7 +30,7 @@ type Slot=typeof SELF_EQUIPMENT_SLOTS[number];
 const denied=():never=>{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"TV avatar viewer denied",category:"forbidden",httpStatus:403});};
 const invalid=():never=>{throw new DomainError({code:ErrorCode.InvalidInput,message:"Exact TV presence and frame required",category:"validation",httpStatus:400});};
 const unavailable=():never=>{throw new DomainError({code:ErrorCode.NotFound,message:"Current TV avatar unavailable",category:"not_found",httpStatus:404});};
-type Parsed={scope:TvPresenceAvatarScope;policyRef:string;version?:2;media:null|{fingerprint:string;slot:Slot;variant?:"DEFAULT"|"CLOSE_EYE"}};
+type Parsed={scope:TvPresenceAvatarScope;policyRef:string;version?:2;media:null|{fingerprint:string;slot:Slot;variant?:"DEFAULT"|"CLOSE_EYE"|"HEAD_FRONT"|"HEAD_BACK"}};
 export function parseTvPresenceAvatar(request:TosLearningRequest):Parsed|null {
  const path=request.path.replace(/^\/+|\/+$/g,"");
  const v2=path===TV_AVATAR_FRAME_V2||path===TV_AVATAR_MEDIA_V2;
@@ -47,8 +47,8 @@ export function parseTvPresenceAvatar(request:TosLearningRequest):Parsed|null {
  const scope:TvPresenceAvatarScope={centerId:parseCanonicalId<"center">(q.centerId),selfId:parseCanonicalId<"pinoria_self">(q.selfId),sourceId:parseCanonicalId(q.sourceId),actorType:q.actorType,sourceType:q.sourceType};
  if(!media)return{scope,policyRef:q.policyRef,...(v2?{version:2 as const}:{}),media:null};
  if(typeof q.fingerprint!=="string"||!/^[0-9a-f]{64}$/.test(q.fingerprint)||typeof q.slot!=="string"||!(SELF_EQUIPMENT_SLOTS as readonly string[]).includes(q.slot))return invalid();
- if(v2&&!(q.variant==="DEFAULT"||(q.variant==="CLOSE_EYE"&&q.slot==="FACE")))return invalid();
- return{scope,policyRef:q.policyRef,...(v2?{version:2 as const}:{}),media:{fingerprint:q.fingerprint,slot:q.slot as Slot,...(v2?{variant:q.variant as "DEFAULT"|"CLOSE_EYE"}:{})}};
+ if(v2&&!(q.variant==="DEFAULT"||((q.variant==="HEAD_FRONT"||q.variant==="HEAD_BACK")&&q.slot==="HEADWEAR")||(q.variant==="CLOSE_EYE"&&q.slot==="FACE")))return invalid();
+ return{scope,policyRef:q.policyRef,...(v2?{version:2 as const}:{}),media:{fingerprint:q.fingerprint,slot:q.slot as Slot,...(v2?{variant:q.variant as "DEFAULT"|"CLOSE_EYE"|"HEAD_FRONT"|"HEAD_BACK"}:{})}};
 }
 export async function dispatchTvPresenceAvatar(env:Env,context:RequestContext,access:Pick<AccessService,"validatePrincipal"|"authorizeSurface"|"authorize">,principal:AccessPrincipal,request:TosLearningRequest):Promise<{status:number;body:unknown}|null>{
  const parsed=parseTvPresenceAvatar(request);if(!parsed)return null;
@@ -91,13 +91,13 @@ async function readPresenceFrame(env:Env,parsed:Parsed,authorize:()=>Promise<voi
   const capture=async(state:Awaited<ReturnType<typeof readSelf>>)=>captureTvAvatarV2(state,scope.centerId,readItem);
   const read=async()=>capture(await readSelf());
   const current=await readStableTvAvatarV2(read);if(!current)return unavailable();await boundAuthorize();
-  if(!parsed.media)return{status:200,body:{data:{contractVersion:2,fingerprint:current.fingerprint,closeEyeAvailable:!!current.closeEye,layers:current.frame.layers.map(l=>({slot:l.target.slot,positionX:l.positionX,positionY:l.positionY,scale:l.scale,rotationDegrees:l.rotationDegrees}))}}};
+  if(!parsed.media)return{status:200,body:{data:{contractVersion:2,fingerprint:current.fingerprint,closeEyeAvailable:!!current.closeEye,...(current.headwear?{headwearAvailable:true}:{}),layers:current.frame.layers.map(l=>({slot:l.target.slot,positionX:l.positionX,positionY:l.positionY,scale:l.scale,rotationDegrees:l.rotationDegrees}))}}};
   if(parsed.media.fingerprint!==current.fingerprint)return unavailable();
   const target=current.frame.layers.find(l=>l.target.slot===parsed.media?.slot)?.target;if(!target)return unavailable();
   const variant=parsed.media.variant;
   if(!variant)return invalid();
   const checkedState=async()=>{const state=await readSelf();const now=await capture(state);if(now?.fingerprint!==current.fingerprint)return unavailable();return state;};
-  const image=variant==="CLOSE_EYE"?await readAuthorizedTvCloseEye(current,read,boundAuthorize,env.MEDIA):await readAuthorizedWorldFrameMedia({revision:current.frame.revision,fingerprint:current.frame.fingerprint,target},scope.centerId,checkedState,boundAuthorize,env.MEDIA);
+  const image=variant==="HEAD_FRONT"||variant==="HEAD_BACK"?await readBoundAlternate(current,read,boundAuthorize,env.MEDIA,variant==="HEAD_FRONT"?"front":"back"):variant==="CLOSE_EYE"?await readAuthorizedTvCloseEye(current,read,boundAuthorize,env.MEDIA):await readAuthorizedWorldFrameMedia({revision:current.frame.revision,fingerprint:current.frame.fingerprint,target},scope.centerId,checkedState,boundAuthorize,env.MEDIA);
   return{status:200,body:{data:{contractVersion:2,fingerprint:current.fingerprint,slot:target.slot,variant,image}}};
  }
  const frame=await readTvPresenceAvatarFrame(scope,{authorize,snapshot:center=>presence.snapshot(center),readSelf:()=>set.read(scope.selfId,scope.centerId)});
