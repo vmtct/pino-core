@@ -2,7 +2,7 @@ import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { PinoriaSelfSetService } from "../../modules/pinoria/application/pinoria-self-set-service";
-import { readAuthorizedSelfSetMemberMedia } from "./pinoria-self-loadout-media";
+import { frozenHeadwear, scopedHeadwear, readAuthorizedSelfSetMemberMedia } from "./pinoria-self-loadout-media";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
@@ -28,10 +28,19 @@ export async function dispatchPinoriaSelfSetTransport(env: Env, context: Request
   const service = new PinoriaSelfSetService(env.DB);
   if (mediaMatch) {
     const data = await readAuthorizedSelfSetMemberMedia(Number(mediaMatch[2]),
-      () => service.read(selfId, centerId), authorize, env.MEDIA);
+      async () => {
+        const state=await service.read(selfId,centerId);
+        if(request.body==null)return state;
+        const i=Number(mediaMatch[2]),members=[...state.members];
+        members[i]=await scopedHeadwear(env.DB,members[i],request.body,state.version);
+        return {...state,members};
+      }, authorize, env.MEDIA);
     return { status: 200, body: { data } };
   }
-  if (method === "GET") { const data = await service.read(selfId, centerId); await authorize(); return { status: 200, body: { data } }; }
+  if (method === "GET") { const state=await service.read(selfId,centerId);
+    const hat=state.members.find(m=>m.slot==="HEADWEAR");
+    const data=hat&&await frozenHeadwear(env.DB,hat)?{...state,members:state.members.map(m=>m===hat?{...m,headwearPaired:true}:m)}:state;
+    await authorize(); return { status: 200, body: { data } }; }
   if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) invalid("Body required");
   const body = request.body as Record<string, unknown>;
   const needsSetItem = match[2] === "apply" || match[2] === "starter";

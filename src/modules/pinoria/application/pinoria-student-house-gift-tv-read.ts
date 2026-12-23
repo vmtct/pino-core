@@ -1,3 +1,4 @@
+import {validateHeadwearLayers,type HeadwearLayers,type PinoriaItemAsset} from "./pinoria-item-service";
 /** PAP-2768/PAP-650: canonical Student Visit TV Wearing, read-only.
  * A receipt changes ritual phase, NEVER the selected slot projection.
  * Media is fetched for one equipped immutable revision to avoid repeatedly
@@ -67,8 +68,32 @@ export class StudentHouseGiftTvReadService {
     object.customMetadata?.source!=="PNR-ITEM/V1"||object.customMetadata?.contentSha256!==row.asset_sha256_snapshot)return null;
   const bytes=await object.arrayBuffer();
   if(bytes.byteLength!==object.size||await digest(bytes)!==row.asset_sha256_snapshot)return null;
+  let parts;
+  if(row.slot==="HEADWEAR"){
+   const revision=await this.db.prepare("SELECT snapshot_json FROM pinoria_item_revisions WHERE item_id=? AND revision<=? AND action='PUBLISHED' ORDER BY revision DESC LIMIT 1")
+    .bind(row.item_id,row.item_revision).first<{snapshot_json:string}>();
+   if(revision){
+    const saved=JSON.parse(revision.snapshot_json) as {slot:string;asset:PinoriaItemAsset;headwearLayers?:HeadwearLayers};
+    const pair=saved.headwearLayers;
+    if(pair){
+     if(saved.slot!==row.slot||saved.asset?.key!==row.asset_key_snapshot||saved.asset.sha256!==row.asset_sha256_snapshot)return null;
+     validateHeadwearLayers(saved.slot,saved.asset,pair);
+     const read=async(a:PinoriaItemAsset)=>{
+      const part=await this.bucket.get(a.key);
+      if(!part||part.size!==a.byteSize||part.httpMetadata?.contentType!=="image/png"||
+       part.customMetadata?.source!=="PNR-ITEM/V1"||part.customMetadata?.contentSha256!==a.sha256)return null;
+      const data=await part.arrayBuffer();
+      if(data.byteLength!==a.byteSize||await digest(data)!==a.sha256)return null;
+      return {sha256:a.sha256,image:{mimeType:a.mimeType,bytesBase64:encode(new Uint8Array(data))}};
+     };
+     const [front,back]=await Promise.all([read(pair.front),read(pair.back)]);
+     if(!front||!back)return null;
+     parts={front,back};
+    }
+   }
+  }
   await authorize(s);const after=await this.snapshot(s);
   if(!after||!equal(before,after))return null;
-  return {centerId:s.centerId,visitId:s.visitId,visitVersion:s.visitVersion,wearingVersion:q.wearingVersion,itemId:q.itemId,itemRevision:q.itemRevision,sha256:row.asset_sha256_snapshot,image:{mimeType:row.asset_mime_type_snapshot,bytesBase64:encode(new Uint8Array(bytes))}};
+  return {...(parts?{parts}:{}),centerId:s.centerId,visitId:s.visitId,visitVersion:s.visitVersion,wearingVersion:q.wearingVersion,itemId:q.itemId,itemRevision:q.itemRevision,sha256:row.asset_sha256_snapshot,image:{mimeType:row.asset_mime_type_snapshot,bytesBase64:encode(new Uint8Array(bytes))}};
  }
 }

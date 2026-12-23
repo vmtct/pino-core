@@ -3,7 +3,7 @@ import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { PinoriaSelfLoadoutService, PINORIA_SELF_LOADOUT_SLOTS, type ItemIdsBySlot, type PinoriaSelfLoadoutSlot } from "../../modules/pinoria/application/pinoria-self-loadout-service";
-import { readAuthorizedSelfLoadoutMedia } from "./pinoria-self-loadout-media";
+import { frozenHeadwear, scopedHeadwear, readAuthorizedSelfLoadoutMedia } from "./pinoria-self-loadout-media";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
@@ -40,10 +40,18 @@ export async function dispatchPinoriaSelfLoadoutTransport(
     if (mediaMatch) {
       // PAP-1428: media comes from the persisted equipped slot only; deny arbitrary R2 keys and keep HO private.
       const data = await readAuthorizedSelfLoadoutMedia(mediaMatch[2] as PinoriaSelfLoadoutSlot,
-        () => service.read(selfId, centerId), authorize, env.MEDIA);
+        async () => {
+          const state=await service.read(selfId,centerId);
+          if(request.body==null)return state;
+          if(mediaMatch[2]!=="HEADWEAR")invalid("Unsupported media layer");
+          const hat=await scopedHeadwear(env.DB,state.slots.HEADWEAR,request.body,state.version);
+          return {...state,slots:{...state.slots,HEADWEAR:hat}};
+        }, authorize, env.MEDIA);
       return { status: 200, body: { data } };
     }
-    const data = await service.read(selfId, centerId);
+    const state = await service.read(selfId, centerId);
+    const hat=state.slots.HEADWEAR;
+    const data=hat&&await frozenHeadwear(env.DB,hat)?{...state,slots:{...state.slots,HEADWEAR:{...hat,headwearPaired:true}}}:state;
     await authorize();
     return { status: 200, body: { data } };
   }

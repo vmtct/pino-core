@@ -35,3 +35,13 @@ test("PAP-2936 v2 explicit and FACE-only alternate; v1 still rejects variant",()
  for(const q of [{...base,variant:"CLOSE_EYE",slot:"HAIR"},{...base,variant:"DEFAULT",assetKey:"private"},{...base,variant:"bogus"}])assert.throws(()=>parseTvPresenceAvatar(req(q,TV_AVATAR_MEDIA_V2)));
  assert.throws(()=>parseTvPresenceAvatar(req(body,TV_AVATAR_FRAME_V2,"POST")));
 });
+
+test("PAP-2974 front and rear media are scoped to HEADWEAR v2 only",()=>{
+ for(const variant of ["HEAD_FRONT","HEAD_BACK"]){
+  const q={...body,slot:"HEADWEAR",fingerprint:"a".repeat(64),variant};
+  assert.deepEqual(parseTvPresenceAvatar(req(q,TV_AVATAR_MEDIA_V2)).media,{slot:q.slot,fingerprint:q.fingerprint,variant});
+  assert.throws(()=>parseTvPresenceAvatar(req({...q,slot:"FACE"},TV_AVATAR_MEDIA_V2)));
+  assert.throws(()=>parseTvPresenceAvatar(req({...q,assetKey:"private"},TV_AVATAR_MEDIA_V2)));
+  assert.throws(()=>parseTvPresenceAvatar(req(q,TV_AVATAR_MEDIA)));
+ }
+});
