@@ -51,6 +51,10 @@ it("PAP-2946 BO Center Operations restricts a Manager session to its assigned Ce
   const ho=gardenCatalog(db,fixture,()=>Promise.resolve({surface:"HO",role:"Founder",actorId:userId} as const),"roots");
   const draft=await ho.write({action:"create",kind:"ACTIVITY",key:"class-bo",name:"Class",config:{actions:["pot","formation","plant","swap","replace","harvest"]},reason:"qa",requestKey:"draft-bo"});
   await ho.write({action:"publish",itemId:draft.itemId,expected:1,requestKey:"pub-bo",reason:"qa"});
+  expect(await read(center)).toMatchObject({status:200,body:{data:[
+    {root_id:draft.itemId,revision:2,version:0,enabled:0,published:1,id:null}
+  ]}});
+  expect((await read(other)).status).toBe(403);
   const open={rootId:draft.itemId,revision:2,expected:0,enabled:true,startMs:Date.now()-60000,endMs:Date.now()+60000,reason:"QA"};
   const close={rootId:draft.itemId,revision:2,expected:1,enabled:false,reason:"QA"};
   const change=(centerId:string,idempotencyKey:string,body:Record<string,unknown>)=>
