@@ -9,6 +9,11 @@ equal(config.vars?.APP_ENV, "development", "default APP_ENV");
 equal(staging?.vars?.APP_ENV, "staging", "staging APP_ENV");
 equal(production?.vars?.APP_ENV, "production", "production APP_ENV");
 equal(staging?.vars?.PRIVATE_PORTFOLIO_READER_ENABLED, "true", "staging private Portfolio reader flag");
+// PAP-2496: Staging-only; require explicit false for rollback because keep_vars retains omitted flags.
+if (!["true", "false"].includes(staging?.vars?.AFTERSCHOOL_OWN_PROFILE_READ_ENABLED)) errors.push("staging own-profile read flag must be explicitly true or false");
+for (const [name, environment] of [["development", config], ["production", production]]) {
+  if (Object.hasOwn(environment?.vars ?? {}, "AFTERSCHOOL_OWN_PROFILE_READ_ENABLED")) errors.push(`${name} must not configure AFTERSCHOOL_OWN_PROFILE_READ_ENABLED`);
+}
 for (const [name, environment] of [["development", config], ["production", production]]) {
   if (Object.hasOwn(environment?.vars ?? {}, "PRIVATE_PORTFOLIO_READER_ENABLED")) errors.push(`${name} must not configure PRIVATE_PORTFOLIO_READER_ENABLED`);
 }

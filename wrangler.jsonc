@@ -53,6 +53,7 @@
         "WEBSITE_SYNTHETIC_ENABLED": "false",
         "AFTERSCHOOL_PIN_BFF_ENABLED": "true",
         "AFTERSCHOOL_PINORIA_READ_ENABLED": "true",
+        "AFTERSCHOOL_OWN_PROFILE_READ_ENABLED": "true",
         "PRIVATE_PORTFOLIO_READER_ENABLED": "true",
         "PINER_HANDOFF_BASE_URL": "https://pino-web-piner-f0-preview.minhtri-van42.workers.dev",
         "PARENT_OTP_PROVIDER": "speedsms",

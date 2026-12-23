@@ -22,7 +22,7 @@ import { resolveAvatarWorldLearner, type AvatarWorldSubject } from "../../module
 import { isCanonicalId, parseCanonicalId } from "../../platform/ids/canonical-id";
 import { parentMemberAuth } from "../http/routes/parent-member-auth";
 
-type AfterschoolPrivateEnv = Env & {
+type AfterschoolPrivateEnv = Omit<Env, "AFTERSCHOOL_OWN_PROFILE_READ_ENABLED"> & {
   AFTERSCHOOL_PIN_BFF_ENABLED?: string;
   AFTERSCHOOL_PIN_BFF_SERVICE_KEY?: string;
   AFTERSCHOOL_PINORIA_READ_ENABLED?: string;
