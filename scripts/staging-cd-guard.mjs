@@ -527,6 +527,23 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if (name !== files[i]) fail("non-prefix ledger divergence at " + (i+1) + ": " + name + " != " + files[i]);
   });
   const pending=files.slice(appliedNames.length);
+  // PAP-2975: exact rehearsed Gift pair. Recovery requires a real 0244 ledger entry.
+  const giftBase="0243_classroom_inactive_manual_inclusion.sql";
+  const giftOrder="0244_pinoria_gift_visit_order.sql";
+  const giftLabel="0245_pinoria_set_member_display_name.sql";
+  const giftFiles=[giftOrder,giftLabel];
+  if (pending.some(file=>giftFiles.includes(file))) {
+    const pair=appliedNames.at(-1)===giftBase && pending.length===2 &&
+      pending[0]===giftOrder && pending[1]===giftLabel;
+    const recovery=appliedNames.at(-2)===giftBase && appliedNames.at(-1)===giftOrder &&
+      pending.length===1 && pending[0]===giftLabel;
+    const digest=file=>createHash("sha256").update(String(migrationSources[file])).digest("hex");
+    if (!(pair || recovery) ||
+        digest(giftBase)!=="b2cfab6c723d90f5388ea06e8da97f9fc95057a7c26422d2d06bc0dfe58f82c3" ||
+        digest(giftOrder)!=="c89b7ba77eb9e81f467116a50eef1a6d7dcc3e41105bb785343ae6e9d01f6489" ||
+        digest(giftLabel)!=="478d08336056e9752763d4ad2cbba4b64c641a38e1138d7b8f589dd1956cd292")
+      fail("requires exact PAP-2975 Gift migration pair");
+  }
   // PAP-1238: one explicit two-file Diary bundle, only after the REAL
   // Staging ledger has applied Billing 0151. Never extrapolate a generic
   // virtual-ledger structural admission to unrelated migrations.
@@ -604,6 +621,7 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     fail("requires exact PAP-2965 Sky Garden 0232-0241 admission");
   }
   for (const file of pending) {
+    if (giftFiles.includes(file)) continue;
     if (gardenWave.includes(file)) continue;
     const contents=String(migrationSources[file]);
     const withoutComments=contents.replace(/\/\*[\s\S]*?\*\//g,"").replace(/^\s*--[^\n]*$/gm,"").trim();
