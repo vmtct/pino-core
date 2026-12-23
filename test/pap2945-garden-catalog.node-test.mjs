@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+
+const id = n => "019a0000-0000-7000-8000-" + String(n).padStart(12,"0");
+const [world, instance, self, person, learner, center, actor, seed, pot, otherCenter, otherSelf] = Array.from({length:11}, (_,i)=>id(i+1));
+const now = "2026-12-20T01:20:00.000Z";
+const migration = readFileSync(new URL("../migrations/0232_pinoria_garden_manual_foundation.sql", import.meta.url), "utf8");
+function setup() {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`PRAGMA foreign_keys=ON;
+    CREATE TABLE pinoria_worlds(id TEXT PRIMARY KEY);
+    CREATE TABLE pinoria_world_instances(id TEXT PRIMARY KEY,world_id TEXT,student_profile_id TEXT,status TEXT,version INTEGER);
+    CREATE TABLE pinoria_selfs(id TEXT PRIMARY KEY,person_id TEXT,status TEXT);
+    CREATE TABLE access_users(id TEXT PRIMARY KEY);
+    CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);
+    CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT);
+    CREATE TABLE student_profile_identity_view(id TEXT PRIMARY KEY,person_id TEXT,status TEXT);
+  `);
+  db.prepare("INSERT INTO pinoria_worlds VALUES(?)").run(world);
+  db.prepare("INSERT INTO pinoria_world_instances VALUES(?,?,?,'LIVE',1)").run(instance,world,learner);
+  db.prepare("INSERT INTO pinoria_selfs VALUES(?,?,'ACTIVE')").run(self,person);
+  db.prepare("INSERT INTO pinoria_selfs VALUES(?,?,'ACTIVE')").run(otherSelf,id(30));
+  db.prepare("INSERT INTO access_users VALUES(?)").run(actor);
+  for(const c of [center,otherCenter]) db.prepare("INSERT INTO centers VALUES(?,'active')").run(c);
+  db.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(learner,center);
+  db.prepare("INSERT INTO student_profile_identity_view VALUES(?,?,'ACTIVE')").run(learner,person);
+  db.exec(migration); db.exec(readFileSync(new URL("../migrations/0233_pinoria_garden_lifecycle.sql",import.meta.url),"utf8"));
+  db.prepare("INSERT INTO pinoria_garden_templates VALUES(?,1,'ACTIVE','GARDEN-4X5','{}',?,?)").run(world,actor,now);
+  for(const [item,key,kind,policy] of [[seed,"SEED-B01","SEED","QUANTITY"],[pot,"POT-01","POT","QUANTITY"],[id(70),"EX-01","EXPERT","UNIQUE"]]) {
+    db.prepare("INSERT INTO pinoria_garden_items VALUES(?,?,?,?)").run(item,key,kind,policy);
+    db.prepare("INSERT INTO pinoria_garden_item_revisions VALUES(?,1,?,'{}',?,?)").run(item,key,actor,now);
+    db.prepare("INSERT INTO pinoria_garden_item_heads VALUES(?,1,1)").run(item);
+  }
+  return db;
+}
+const count=(db,t)=>db.prepare("SELECT count(*) n FROM "+t).get().n;
+import {gardenCatalog} from "../src/modules/pinoria/application/pinoria-garden-catalog.ts";
+test("Founder HO catalog: CRUD, immutable publish, validation, replay and retirement",async()=>{
+ const {resolveAvatarWorldLearner}=await import("../src/modules/pinoria/application/world-avatar-learner-eligibility.ts");
+ const db=setup();
+ db.exec(`ALTER TABLE pinoria_selfs ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+ ALTER TABLE student_center_affiliations ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+ CREATE TABLE pinoria_world_write_assertions(write_token TEXT PRIMARY KEY,subject_kind TEXT,subject_id TEXT,expected_version INTEGER CHECK(expected_version>0));
+ CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT,schema_version INTEGER);`);
+ const d1={
+  prepare(sql){return {bind(...args){return {sql,args,async first(){return db.prepare(sql).get(...args)??null},async all(){return {results:db.prepare(sql).all(...args)}}}}}},
+  async batch(stmts){db.exec("BEGIN");try{for(const s of stmts)db.prepare(s.sql).run(...s.args);db.exec("COMMIT");return []}catch(e){db.exec("ROLLBACK");throw e}}
+ };
+ await resolveAvatarWorldLearner(d1,self,center);
+ const context={requestId:id(61),environment:"staging",actor:{actorType:"user",actorId:actor,subject:"test"}};
+ db.exec(readFileSync(new URL("../migrations/0234_pinoria_garden_catalog.sql",import.meta.url),"utf8"));
+ const api=(role="Founder",surface="HO")=>gardenCatalog(d1,context,async()=>({role,surface,actorId:actor}));
+ const a=api(),write=c=>a.write({reason:"qa",...c});
+ const create={action:"create",kind:"CROP",key:"fruit",name:"Fruit",config:{},requestKey:"1"};
+ await assert.rejects(api("Manager").write({...create,reason:"qa"}),/DENIED/);
+ await assert.rejects(api("Founder","BO").list(),/DENIED/);
+ const result=await write(create),itemId=result.itemId;
+ assert.deepEqual(await write(create),result);
+ await assert.rejects(write({...create,name:"changed"}));
+ await write({action:"update",itemId,expected:1,name:"Apple",config:{},requestKey:"2"});
+ await assert.rejects(write({action:"publish",itemId,expected:1,requestKey:"3"}));
+ await write({action:"publish",itemId,expected:2,requestKey:"3"});
+ assert.equal((await a.detail(itemId)).status,"PUBLISHED");
+ const seedDef=await write({...create,kind:"SEED",key:"Seed-X",requestKey:"4",config:{crop:itemId,units:1,growthMs:10,lifecycle:"single"}});
+ await write({action:"publish",itemId:seedDef.itemId,expected:1,requestKey:"5"});
+ await assert.rejects(write({action:"retire",itemId,expected:3,requestKey:"6"}),/CROP_IN_USE/);
+ await write({action:"retire",itemId:seedDef.itemId,expected:2,requestKey:"7"});
+ await write({action:"retire",itemId,expected:3,requestKey:"8"});
+ assert.equal((await a.list()).length,2);
+ assert.equal((await a.detail(itemId)).status,"RETIRED");
+ assert.equal(count(db,"audit_events"),7);
+ assert.equal(db.prepare("SELECT enabled FROM pinoria_garden_item_heads WHERE item_id=?").get(itemId).enabled,0);
+ db.exec(readFileSync(new URL("../migrations/0235_pinoria_garden_roots.sql",import.meta.url),"utf8"));
+ const roots=gardenCatalog(d1,context,async()=>({role:"Founder",surface:"HO",actorId:actor}),"roots");
+ const change=c=>roots.write({reason:"test",...c});
+ const layout=await change({...create,kind:"LAYOUT",key:"standard",config:{lanes:5,slotsPerLane:5}});
+ const publish={action:"publish",itemId:layout.itemId,expected:1,requestKey:"pub"};
+ await assert.rejects(change(publish));
+ await change({action:"update",itemId:layout.itemId,expected:1,name:"Standard",config:{lanes:4,slotsPerLane:5},requestKey:"fix"});
+ await change({...publish,expected:2});
+ assert.equal((await roots.list()).length,1);
+ assert.equal((await roots.detail(layout.itemId)).status,"PUBLISHED");
+ assert.equal((await a.detail(layout.itemId)),null);
+ await change({action:"update",itemId:layout.itemId,expected:3,name:"Draft",config:{},requestKey:"next"});
+ assert.equal(db.prepare("SELECT name FROM pinoria_garden_published_roots").get().name,"Standard");
+ await change({action:"retire",itemId:layout.itemId,expected:4,requestKey:"end"});
+ assert.equal(count(db,"pinoria_garden_published_roots"),0);
+ const {dispatchGardenCatalog}=await import("../src/transport/ho/pinoria-garden-catalog-transport.ts");
+ const principal={userId:actor,externalProvider:"local_password"};
+ const access={authorizeFounderHo:async()=>{}};
+ const route=(request,enabled=true,auth=access,ctx=context)=>dispatchGardenCatalog(d1,ctx,auth,principal,request,enabled);
+ const list={path:"pinoria/garden/roots",method:"GET"};
+ assert.equal(await route(list,false),null);
+ assert.equal(await route(list,true,access,{...context,environment:"production"}),null);
+ await assert.rejects(route(list,true,{authorizeFounderHo:async()=>{throw Error("DENIED")}}),/DENIED/);
+ const createElement={...list,method:"POST",idempotencyKey:"element",body:{kind:"ELEMENT",key:"FIRE",config:{},name:"Fire",reason:"qa"}};
+ await assert.rejects(route({...createElement,body:{...createElement.body,role:"Founder"}}));
+ const created=await route(createElement);
+ assert.deepEqual(await route(createElement),created);
+ const path=list.path+"/"+created.body.data.itemId;
+ await route({path:path+"/publish",method:"POST",idempotencyKey:"publish-element",body:{reason:"qa",expected:1}});
+ assert.equal((await route({...list,path})).body.data.status,"PUBLISHED");
+ assert.equal((await route(list)).body.data.length,2);
+ db.close();
+});
