@@ -81,7 +81,8 @@ test("Creation consent, replay, fixed recipe, fusion and atomic rollback",async(
  await assert.rejects(ops(center,"PA").change(open),/DENIED/);
  const opened=await ops().change(open);
  assert.deepEqual(await ops().change(open),opened);
- assert.deepEqual(await ops(otherCenter).list(),[]);
+ assert.deepEqual((await ops(otherCenter).list()).map(({root_id,id,version,enabled,start_ms,end_ms})=>
+   [root_id,id,version,enabled,start_ms,end_ms]),[[open.rootId,null,0,0,null,null]]);
  assert.equal((await ops().list())[0].id,opened.id);
  await assert.rejects(ops().change({...open,requestKey:"stale"}),/STALE_WINDOW/);
  db.exec(readFileSync(new URL("../migrations/0239_pinoria_garden_creation.sql",import.meta.url),"utf8"));
