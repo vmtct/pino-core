@@ -2189,3 +2189,16 @@ test("PAP-2965 Sky Garden admits only the audited complete Staging wave", () => 
   delete incomplete[wave[4]];
   assert.throws(()=>run(incomplete,ledger),exact);
 });
+
+test("PAP-2975 exact Gift pair and recorded first-step recovery only",()=>{
+ const names=["0243_classroom_inactive_manual_inclusion.sql","0244_pinoria_gift_visit_order.sql","0245_pinoria_set_member_display_name.sql"];
+ const sources=Object.fromEntries(names.map(file=>[file,readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8")]));
+ for(const count of [1,2]){
+   const applied=names.slice(0,count);
+   run(sources,applied);
+   for(const file of names)assert.throws(()=>run({...sources,[file]:sources[file]+" "},applied),/PAP-2975/);
+   assert.throws(()=>run({...sources,"0246_extra.sql":"SELECT 1;"},applied),/PAP-2975/);
+ }
+ assert.throws(()=>run(sources,[]),/PAP-2975/);
+ run(sources,names,"after");
+});
