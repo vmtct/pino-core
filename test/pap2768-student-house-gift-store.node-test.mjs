@@ -411,3 +411,28 @@ describe("PAP-2768 durable async dispatch and recovery",()=>{
   assert.deepEqual(calls,["post","photo","gift"]);
  });
 });
+
+it("Student House validates paired media at the worn revision",async()=>{
+ const {scope,authorize}=tvFixture({});
+ const files=new Map();
+ function asset(n){
+  const bytes=Uint8Array.of(n),sha256=createHash("sha256").update(bytes).digest("hex");
+  const key="pinoria/item/uploads/"+sha256+".png";
+  files.set(key,{size:1,httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-ITEM/V1",contentSha256:sha256},arrayBuffer:async()=>bytes.buffer});
+  return {key,sha256,mimeType:"image/png",byteSize:1};
+ }
+ const base=asset(1),front=asset(2),back=asset(3);
+ const saved={slot:"HEADWEAR",asset:base,headwearLayers:{sourceSha256:base.sha256,front,back}};
+ const service=new StudentHouseGiftTvReadService({prepare(sql){
+  assert.match(sql,/revision<=.*PUBLISHED/);
+  return {bind(item,rev){assert.equal(item,gift);assert.equal(rev,3);return {first:async()=>({snapshot_json:JSON.stringify(saved)})}}};
+ }},{get:async key=>files.get(key)});
+ service.snapshot=async()=>({projection:{wearing:{version:2}},rows:[{slot:"HEADWEAR",item_id:gift,item_revision:3,asset_key_snapshot:base.key,asset_sha256_snapshot:base.sha256,asset_mime_type_snapshot:"image/png"}]});
+ const read=()=>service.media(scope,{wearingVersion:2,itemId:gift,itemRevision:3},authorize);
+ const data=await read();
+ assert.equal(data.parts.front.image.bytesBase64,"Ag==");
+ assert.equal(data.parts.back.image.bytesBase64,"Aw==");
+ assert(!JSON.stringify(data).includes("uploads"));
+ files.get(back.key).arrayBuffer=async()=>Uint8Array.of(4).buffer;
+ assert.equal(await read(),null);
+});
