@@ -268,6 +268,160 @@
       "links": {
         "center-id": "center"
       }
+    },
+    {
+      "key": "pinoria-hair",
+      "owner": "PAP-1503",
+      "writer": "pinoria-item-published-media-readback",
+      "state": "PUBLISHED_MEDIA_VERIFIED",
+      "dependencies": [],
+      "links": {}
+    },
+    {
+      "key": "pinoria-face",
+      "owner": "PAP-1503",
+      "writer": "pinoria-item-published-media-readback",
+      "state": "PUBLISHED_MEDIA_VERIFIED",
+      "dependencies": [],
+      "links": {}
+    },
+    {
+      "key": "pinoria-outfit",
+      "owner": "PAP-1503",
+      "writer": "pinoria-item-published-media-readback",
+      "state": "PUBLISHED_MEDIA_VERIFIED",
+      "dependencies": [],
+      "links": {}
+    },
+    {
+      "key": "pinoria-starter",
+      "owner": "PAP-1974",
+      "writer": "pinoria-starter-catalog-readback",
+      "state": "PUBLISHED_COMPLETE",
+      "dependencies": [
+        "pinoria-hair",
+        "pinoria-face",
+        "pinoria-outfit"
+      ],
+      "links": {
+        "hair-id": "pinoria-hair",
+        "face-id": "pinoria-face",
+        "outfit-id": "pinoria-outfit"
+      }
+    },
+    {
+      "key": "pinoria-avatar",
+      "owner": "PAP-1705",
+      "writer": "pinoria-avatar-person-readback",
+      "state": "ACTIVE",
+      "dependencies": [
+        "house-student",
+        "center"
+      ],
+      "links": {
+        "person-id": "house-student",
+        "center-id": "center"
+      }
+    },
+    {
+      "key": "pinoria-starter-claim",
+      "owner": "PAP-1974",
+      "writer": "pinoria-starter-original-receipt-readback",
+      "state": "CLAIMED",
+      "dependencies": [
+        "pinoria-avatar",
+        "pinoria-starter"
+      ],
+      "links": {
+        "self-id": "pinoria-avatar",
+        "set-id": "pinoria-starter"
+      }
+    },
+    {
+      "key": "pinoria-loadout",
+      "owner": "PAP-1097",
+      "writer": "pinoria-personal-loadout-readback",
+      "state": "READY_PERSONAL_SLOTS",
+      "dependencies": [
+        "pinoria-avatar",
+        "pinoria-starter-claim",
+        "pinoria-hair",
+        "pinoria-face",
+        "pinoria-outfit"
+      ],
+      "links": {
+        "self-id": "pinoria-avatar",
+        "claim-receipt-id": "pinoria-starter-claim",
+        "hair-id": "pinoria-hair",
+        "face-id": "pinoria-face",
+        "outfit-id": "pinoria-outfit"
+      }
+    },
+    {
+      "key": "pinoria-world",
+      "owner": "PAP-2153",
+      "writer": "pinoria-world-catalog-readback",
+      "state": "ACTIVE",
+      "dependencies": [],
+      "links": {}
+    },
+    {
+      "key": "pinoria-world-scene",
+      "owner": "PAP-2153",
+      "writer": "pinoria-world-scene-visual-readback",
+      "state": "VISUAL_READY",
+      "dependencies": [
+        "pinoria-world"
+      ],
+      "links": {
+        "world-id": "pinoria-world"
+      }
+    },
+    {
+      "key": "pinoria-world-admission",
+      "owner": "PAP-2153",
+      "writer": "pinoria-world-authority-readback",
+      "state": "AUTHORIZED",
+      "dependencies": [
+        "center",
+        "pinoria-avatar"
+      ],
+      "links": {
+        "center-id": "center",
+        "self-id": "pinoria-avatar"
+      }
+    },
+    {
+      "key": "pinoria-world-instance",
+      "owner": "PAP-2153",
+      "writer": "pinoria-world-instance-readback",
+      "state": "LIVE",
+      "dependencies": [
+        "pinoria-avatar",
+        "pinoria-world",
+        "pinoria-world-scene",
+        "pinoria-world-admission"
+      ],
+      "links": {
+        "self-id": "pinoria-avatar",
+        "world-id": "pinoria-world",
+        "scene-id": "pinoria-world-scene",
+        "admission-id": "pinoria-world-admission"
+      }
+    },
+    {
+      "key": "pinoria-house-reviewer",
+      "owner": "PAP-2459",
+      "writer": "pinoria-house-reviewer-session-readback",
+      "state": "AUTHORIZED",
+      "dependencies": [
+        "center",
+        "house-student"
+      ],
+      "links": {
+        "center-id": "center",
+        "authorized-student-person-id": "house-student"
+      }
     }
   ],
   "scenarios": {
@@ -310,6 +464,21 @@
     "person-view-piner-guardian": [
       "view-step-up",
       "view-piner-guardian",
+      "house-post"
+    ],
+    "pinoria-catalog-fixtures": [
+      "pinoria-starter"
+    ],
+    "pinoria-avatar-fixtures": [
+      "pinoria-loadout"
+    ],
+    "pinoria-world-fixtures": [
+      "pinoria-world-instance"
+    ],
+    "pinoria-house-profile": [
+      "pinoria-loadout",
+      "pinoria-world-instance",
+      "pinoria-house-reviewer",
       "house-post"
     ]
   }
