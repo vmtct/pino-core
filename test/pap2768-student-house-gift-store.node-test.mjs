@@ -1,3 +1,4 @@
+import { giftOrder } from "../src/modules/pinoria/application/pinoria-gift-order.ts";
 // PAP-1354 / PAP-1097 S5 canonical SelfId+ItemId Loadout and S4 atomic revoke.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -86,13 +87,13 @@ function fixture() {
 
 
 import { StudentHouseGiftStore, STUDENT_HOUSE_GIFT_PERMISSION } from "../src/modules/pinoria/application/pinoria-student-house-gift-store.ts";
-const schema=readFileSync(new URL("../migrations/0222_pinoria_student_house_gift.sql",import.meta.url),"utf8");
+const schema=readFileSync(new URL("../migrations/0222_pinoria_student_house_gift.sql",import.meta.url),"utf8")+readFileSync(new URL("../migrations/0244_pinoria_gift_visit_order.sql",import.meta.url),"utf8");
 const visit=id(30),center=id(10),self=id(2),actor=id(1),staff=id(31),role=id(32),gift=id(8),oldBack=id(9);
 const actorContext={...context,requestId:id(60),actor:{actorType:"user",actorId:actor,subject:"synthetic-qa"}};
 const policyRef="synthetic-house-ambient";
 const clock=()=>new Date(now);
 function offers(db,renderedIds=null){
- const candidates=db.prepare("SELECT item_id itemId,revision,slot,asset_sha256 sha FROM pinoria_student_house_gift_candidates WHERE self_id=? ORDER BY display_name,item_id LIMIT 3").all(self).map(x=>({...x}));
+ const candidates=db.prepare("WITH gift_seed(seed) AS (VALUES (?)) SELECT item_id itemId,revision,slot,asset_sha256 sha FROM pinoria_student_house_gift_candidates WHERE self_id=? ORDER BY "+giftOrder("item_id", "(SELECT seed FROM gift_seed)")+" LIMIT 3").all(visit,self).map(x=>({...x}));
  return {candidates,rendered:renderedIds===null?candidates:candidates.filter(x=>renderedIds.includes(x.itemId))};
 }
 function state(db){return db.prepare("SELECT * FROM pinoria_student_house_gift_jobs WHERE visit_id=?").get(visit);}
@@ -172,7 +173,7 @@ it("candidate additive schema composes with every current numbered migration",as
  const {readdirSync}=await import("node:fs");
  const db=new DatabaseSync(":memory:");
  try{
-  const files=readdirSync(new URL("../migrations/",import.meta.url)).filter(x=>x.endsWith(".sql")&&x!=="0222_pinoria_student_house_gift.sql").sort();
+  const files=readdirSync(new URL("../migrations/",import.meta.url)).filter(x=>x.endsWith(".sql")&&x!=="0244_pinoria_gift_visit_order.sql"&&x!=="0222_pinoria_student_house_gift.sql").sort();
   for(const file of files)db.exec(readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
   const before=db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table'").get().n;
   db.exec(schema);
