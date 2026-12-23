@@ -12,6 +12,10 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
   // PAP-1351 Subscription consumption. Staging clone rehearsal: 29 subscriptions, 2 Diaries, zero FK violations.
+  "0242_running_class_flexible_window.sql": Object.freeze({
+    sha256: "951a768b2a63cca53452691dfc91ca44088416bc3458a766f0965b93fe2dfb88",
+    previousHead: "0241_pinoria_garden_showcase.sql",
+  }),
   "0231_subscription_diary_consumption.sql": Object.freeze({
     sha256: "325bf9a4372ca382c42f131ee826ced46ad924fb08f09c899f99671c342e63be",
     previousHead: "0230_parent_contact_channels.sql",
@@ -667,6 +671,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     // PAP-2474: exact migration and predecessor bytes; never generic DDL admission.
     // PAP-2796: pin exact Stage 1 SQL and predecessor; no generic admission.
     // PAP-2850: preserve the exact applied predecessor and immutable SQL bytes.
+    if (file === "0242_running_class_flexible_window.sql") {
+      if (pending.length === 1 && isAdmittedStructuralMigration(file, contents, appliedNames, pending) &&
+          createHash("sha256").update(String(migrationSources["0241_pinoria_garden_showcase.sql"])).digest("hex") ===
+            "db577057899382b6200392bb85f3f85f6836865caf3fc9e4f759aa918ca625be") continue;
+      fail("requires exact PAP-1037 flexible window admission: " + file);
+    }
     if (file === "0231_subscription_diary_consumption.sql") {
       if (pending.length === 1 && isAdmittedStructuralMigration(file, contents, appliedNames, pending) &&
           createHash("sha256").update(String(migrationSources["0230_parent_contact_channels.sql"])).digest("hex") ===

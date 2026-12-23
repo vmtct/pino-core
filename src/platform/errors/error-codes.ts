@@ -87,6 +87,7 @@ export const ErrorCode = {
   DeliveryBridgeIncompatible: "DELIVERY_BRIDGE_INCOMPATIBLE",
   DeliveryCalendarInvalid: "DELIVERY_CALENDAR_INVALID",
   DeliveryHardCapacityBlocked: "DELIVERY_HARD_CAPACITY_BLOCKED",
+  DeliveryRunningClassWindowConflict: "DELIVERY_RUNNING_CLASS_WINDOW_CONFLICT",
   DeliveryRunningClassStructureLocked: "DELIVERY_RUNNING_CLASS_STRUCTURE_LOCKED",
   DeliveryCapacityChangeConflict: "DELIVERY_CAPACITY_CHANGE_CONFLICT",
   SessionInvalidState: "SESSION_INVALID_STATE",
