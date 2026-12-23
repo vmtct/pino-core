@@ -1,4 +1,5 @@
 /** PAP-1428 / PAP-1097 S5 — private Self-equipped media read; never a generic R2 key proxy. */
+import type { HeadwearLayers } from "../../modules/pinoria/application/pinoria-item-service";
 import type { SelfLoadoutResult, PinoriaSelfLoadoutSlot } from "../../modules/pinoria/application/pinoria-self-loadout-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -83,4 +84,30 @@ export async function readAuthorizedSelfSetMemberMedia(
   let binary="";
   for(let i=0;i<view.length;i+=16384)binary+=String.fromCharCode(...view.subarray(i,i+16384));
   return {mimeType:member.mimeType,byteSize:view.byteLength,bytesBase64:btoa(binary)};
+}
+
+/** Only a published revision already captured by this Self can supply an alternate. */
+type Worn = {itemId:string;slot:string;itemRevision?:unknown;assetKey?:unknown;assetSha256?:unknown};
+export async function frozenHeadwear(db:D1Database, worn:Worn|null|undefined){
+  if(!worn || worn.slot!=="HEADWEAR" || typeof worn.itemRevision!=="number" || !Number.isSafeInteger(worn.itemRevision))return null;
+  const row=await db.prepare(`SELECT snapshot_json FROM pinoria_item_revisions
+    WHERE item_id=? AND revision<=? AND action='PUBLISHED' ORDER BY revision DESC LIMIT 1`)
+    .bind(worn.itemId,worn.itemRevision).first<{snapshot_json:string}>();
+  if(!row)return null;
+  const saved=JSON.parse(row.snapshot_json) as {slot:string;asset?:{key:string;sha256:string};headwearLayers?:HeadwearLayers};
+  const pair=saved.headwearLayers;
+  if(!pair||saved.slot!=="HEADWEAR"||!saved.asset||saved.asset.key!==worn.assetKey||
+    saved.asset.sha256!==worn.assetSha256||pair.sourceSha256!==worn.assetSha256)return null;
+  for(const a of [pair.front,pair.back]){
+    if(!a||a.mimeType!=="image/png"||!/^pinoria\/item\/uploads\/[0-9a-f]{64}\.png$/.test(a.key)||!/^[0-9a-f]{64}$/.test(a.sha256))unavailable();
+  }
+  return pair;
+}
+export async function scopedHeadwear<T extends Worn>(db:D1Database,worn:T|null|undefined,body:unknown,version:number){
+  if(!body||typeof body!=="object"||Object.keys(body).length!==2||!("layer" in body)||!("version" in body)||
+     body.version!==version||(body.layer!=="front"&&body.layer!=="back"))unavailable();
+  const pair=await frozenHeadwear(db,worn);
+  if(!worn||!pair)unavailable();
+  const a=pair[body.layer];
+  return {...worn,assetKey:a.key,assetSha256:a.sha256,assetMimeType:a.mimeType};
 }
