@@ -114,3 +114,21 @@ test("actual full migrated SQLite schema, canonical fixture and immutable projec
 
 test("Gift offer proof uses same canonical candidates and verified R2 bytes; worker has no encoded media",()=>withF(async f=>{f.missing.add("item/11");const v=await f.verify();assert.deepEqual(v.offers.candidates.map(i=>i.itemId),[id(11),id(12),id(13)]);assert.deepEqual(v.offers.rendered.map(i=>i.itemId),[id(12),id(13)]);assert.deepEqual(v.items,[]);assert.equal(v.offers.rendered[0].slot,"BACK");assert.equal(v.offers.rendered[0].sha,sha);const d=await f.verify(true);assert.deepEqual(d.items.map(i=>i.itemId),[id(12),id(13)]);assert.equal(d.items[0].image.bytesBase64,image.toString("base64"));}));
 test("Gift offer proof rejects whole stale candidate set and late ACL loss",()=>withF(async f=>{f.onMedia=()=>{f.onMedia=null;f.db.prepare("UPDATE pinoria_items SET revision=2 WHERE id=?").run(id(12))};assert.equal(await f.verify(),null);f.onMedia=()=>{f.denied=true};await assert.rejects(f.verify(),/denied/);}));
+
+test("same visit survives reload and CMS rename, new visits vary the subset",()=>withF(async f=>{
+ const initial=await f.read();
+ const ids=items=>items.map(x=>x.itemId);
+ f.db.prepare("UPDATE pinoria_items SET display_name=? WHERE id=?").run("🎁 Nón Lá Ánh Trăng",initial[0].itemId);
+ const reload=await f.read();
+ assert.deepEqual(ids(reload),ids(initial));
+ assert.equal(reload[0].displayName,"🎁 Nón Lá Ánh Trăng");
+ assert.deepEqual((await f.verify(true)).items,reload);
+ const groups=new Set();
+ for(let n=101;n<2500;n+=101){
+   f.db.prepare("UPDATE student_visits SET id=?").run(id(n));
+   const items=await f.read({...f.scope,visitId:id(n)});
+   assert.equal(new Set(ids(items)).size,3);
+   groups.add(ids(items).sort().join(","));
+ }
+ assert.ok(groups.size>1);
+}));

@@ -1,3 +1,4 @@
+import { giftOrder } from "./pinoria-gift-order";
 /** PAP-2041 / PAP-650: unmounted, read-only learner Visit dressing projection.
  * Integration must supply an actual Center-bound TV audience authorization;
  * this service is not an authorization grant or a public media endpoint.
@@ -21,7 +22,7 @@ const SQL = `WITH eligible AS (
  WHERE v.id=? AND v.center_id=? AND v.checked_out_at IS NULL
  AND EXISTS (SELECT 1 FROM student_center_affiliations a
   WHERE a.student_profile_id=v.student_profile_id AND a.center_id=v.center_id)
-)
+), gift_seed(seed) AS (VALUES (?))
 SELECT e.self_id,i.id item_id,i.display_name,i.revision,i.slot,i.asset_key,i.asset_mime_type,i.asset_byte_size,i.asset_sha256
 FROM eligible e CROSS JOIN pinoria_items i
 WHERE (SELECT count(*) FROM eligible)=1 AND i.status='PUBLISHED'
@@ -31,7 +32,7 @@ WHERE (SELECT count(*) FROM eligible)=1 AND i.status='PUBLISHED'
  AND length(i.asset_sha256)=64 AND i.asset_sha256 NOT GLOB '*[^0-9a-f]*'
  AND NOT EXISTS (SELECT 1 FROM pinoria_self_item_ownership o
   WHERE o.self_id=e.self_id AND o.item_id=i.id AND (o.status IS NULL OR o.status<>'REVOKED'))
-ORDER BY i.display_name,i.id LIMIT 3`;
+ORDER BY ${giftOrder("i.id", "(SELECT seed FROM gift_seed)")} LIMIT 3`;
 function valid(row: Candidate): boolean {
   return isCanonicalId(row.self_id) && isCanonicalId(row.item_id) &&
     typeof row.display_name === "string" && row.display_name.trim().length > 0 &&
@@ -107,7 +108,7 @@ export class PinoriaDressingAvatarReadService {
     return bytes;
   }
   private async candidates(scope: Scope): Promise<Candidate[]> {
-    const result = await this.db.prepare(SQL).bind(scope.visitId,scope.centerId).all<Candidate>();
+    const result = await this.db.prepare(SQL).bind(scope.visitId,scope.centerId,scope.visitId).all<Candidate>();
     return result.results;
   }
 }
