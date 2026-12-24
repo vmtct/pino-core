@@ -179,7 +179,7 @@ it("candidate additive schema composes with every current numbered migration",as
   for(const file of files)db.exec(readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
   const before=db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table'").get().n;
   db.exec(schema);
-  assert.equal(db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table'").get().n,before+2);
+  assert.equal(db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table'").get().n,before+3);
   for(const view of ["pinoria_student_house_gift_subjects","pinoria_student_house_gift_candidates","pinoria_student_house_gift_authority"]) assert.equal(db.prepare("SELECT count(*) n FROM "+view).get().n,0);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check(pinoria_student_house_gift_jobs)").all(),[]);
   assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check,"ok");
@@ -480,4 +480,15 @@ each("change of audience before settlement rolls back gift",async f=>{
  const cmd=f.input();await f.store.accept(cmd);
  f.db.prepare("UPDATE pinoria_gift_audience SET audience='FEMALE' WHERE item_id=?").run(gift);
  await assert.rejects(f.store.settle(context,visit,cmd.offers));
+});
+
+each("PIS sync is atomic, stale rows reject the entire batch",async f=>{
+ const put=f.db.prepare("INSERT INTO pinoria_gift_sync VALUES(?,?,?,?,?)");
+ const row={id:gift,key:"gift-8",revision:1,previous:"ALL",audience:"MALE"};
+ const get=()=>f.db.prepare("SELECT audience FROM pinoria_gift_audience WHERE item_id=?").get(gift).audience;
+ assert.throws(()=>put.run("one","x",actor,JSON.stringify([row,{...row,id:id(99)}]),now),/GIFT_SYNC_STALE/);
+ assert.equal(get(),"ALL");
+ put.run("two","y",actor,JSON.stringify([row]),now);
+ assert.equal(get(),"MALE");
+ assert.throws(()=>put.run("three","z",actor,JSON.stringify([row]),now),/GIFT_SYNC_STALE/);
 });

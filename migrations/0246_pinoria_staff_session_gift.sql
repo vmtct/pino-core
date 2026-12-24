@@ -136,3 +136,25 @@ CREATE TRIGGER pinoria_gift_keep_visit BEFORE DELETE ON student_visits
 CREATE TRIGGER pinoria_gift_keep_session BEFORE DELETE ON workforce_timekeeping_sessions
  WHEN EXISTS(SELECT 1 FROM pinoria_student_house_gift_jobs WHERE visit_id=OLD.id)
  BEGIN SELECT RAISE(ABORT,'PINORIA_GIFT_SOURCE_IN_USE'); END;
+
+-- PIS sync is a single atomic command. Replays skip the AFTER trigger.
+CREATE TABLE pinoria_gift_sync(
+ command_id TEXT PRIMARY KEY NOT NULL, fingerprint TEXT NOT NULL,
+ actor_id TEXT NOT NULL REFERENCES access_users(id), items TEXT NOT NULL CHECK(json_valid(items)),
+ created_at TEXT NOT NULL
+);
+CREATE TRIGGER pinoria_apply_gift_sync AFTER INSERT ON pinoria_gift_sync
+BEGIN
+ SELECT RAISE(ABORT,'GIFT_SYNC_STALE') WHERE EXISTS(
+   SELECT 1 FROM json_each(NEW.items) j
+   LEFT JOIN pinoria_items i ON i.id=json_extract(j.value,'$.id')
+   LEFT JOIN pinoria_gift_audience g ON g.item_id=i.id
+   WHERE i.id IS NULL OR i.item_key<>json_extract(j.value,'$.key')
+     OR i.revision<>json_extract(j.value,'$.revision')
+     OR g.audience IS NOT json_extract(j.value,'$.previous')
+ );
+ DELETE FROM pinoria_gift_audience WHERE item_id IN (SELECT json_extract(value,'$.id') FROM json_each(NEW.items));
+ INSERT INTO pinoria_gift_audience(item_id,audience)
+ SELECT json_extract(value,'$.id'),json_extract(value,'$.audience') FROM json_each(NEW.items)
+ WHERE json_extract(value,'$.audience') IS NOT NULL;
+END;
