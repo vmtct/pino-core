@@ -1,18 +1,25 @@
 // PAP-2988 · Core API Contract Registry. From repo root, Node 20+.
 // node docs/api-registry.mjs [search text] [--check]
-// JSON from the committed HEAD. Never assume absence = unsupported.
+// JSON from the current working tree (including local edits). Never assume absence = unsupported.
 // Paths are relative to the surface dispatcher, not public URLs.
 // ACL notes supplement, never replace, surface entry and server checks.
 // Review a whole transport before refreshing its blob pin. Add contracts
 // in the same PR as route changes. Check service and callers separately.
-import {execFileSync} from 'node:child_process';
-const git=(...args)=>execFileSync('git',args,{encoding:'utf8',maxBuffer:32e6}).trimEnd();
-const rev=git('rev-parse','--verify','--end-of-options',(process.env.REGISTRY_REF||'HEAD')+'^{commit}');
-const tree=git('ls-tree','-r',rev,'--','src/transport');
-const files=new Map(tree.split('\n').filter(Boolean).map(line=>{
-  const [meta,path]=line.split('\t');
-  return [path,meta.split(' ')[2]];
-}));
+import {readdirSync,readFileSync} from 'node:fs';
+import {Buffer} from 'node:buffer';
+import {createHash} from 'node:crypto';
+const files=new Map();
+function scan(dir){
+  for(const entry of readdirSync(dir,{withFileTypes:true})){
+    const path=dir+'/'+entry.name;
+    if(entry.isDirectory()) scan(path);
+    if(!entry.isFile()) continue;
+    // Match Git's LF-normalized TypeScript blob IDs on Windows.
+    const data=Buffer.from(readFileSync(path,'utf8').replace(/\r\n/g,'\n'));
+    files.set(path,createHash('sha1').update('blob '+data.length+'\0').update(data).digest('hex'));
+  }
+}
+scan('src/transport');
 if(!files.size) throw Error('Run from pino-core root');
 const contracts=[], seen=new Set(), errors=[];
 const bind=(surface,name,pin,acl)=>{
@@ -67,6 +74,6 @@ const index=[...files].map(([source,blob])=>({source,blob,
   reviewedOperations:contracts.filter(x=>x.source===source&&x.status==='transport-reviewed').length}));
 const results=contracts.filter(matches);
 const sources=index.filter(x=>matches(x)||results.some(c=>c.source===x.source));
-console.log(JSON.stringify({schemaVersion:1,rev,scope:'Staging, selected operations only. File index is discovery, not API coverage. Surface is not proof of active client use. ! = required. Check upstream routers, services and live callers before reuse.',
+console.log(JSON.stringify({schemaVersion:1,sourceTree:"working-copy",scope:'Staging, selected operations only. File index is discovery, not API coverage. Surface is not proof of active client use. ! = required. Check upstream routers, services and live callers before reuse.',
   totalFiles:index.length,totalOperations:contracts.length,errors,contracts:results,sources},null,2));
 if(args.includes('--check')&&errors.length)process.exitCode=1;
