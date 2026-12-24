@@ -1,0 +1,72 @@
+// PAP-2988 · Core API Contract Registry. From repo root, Node 20+.
+// node docs/api-registry.mjs [search text] [--check]
+// JSON from the committed HEAD. Never assume absence = unsupported.
+// Paths are relative to the surface dispatcher, not public URLs.
+// ACL notes supplement, never replace, surface entry and server checks.
+// Review a whole transport before refreshing its blob pin. Add contracts
+// in the same PR as route changes. Check service and callers separately.
+import {execFileSync} from 'node:child_process';
+const git=(...args)=>execFileSync('git',args,{encoding:'utf8',maxBuffer:32e6}).trimEnd();
+const rev=git('rev-parse','--verify','--end-of-options',(process.env.REGISTRY_REF||'HEAD')+'^{commit}');
+const tree=git('ls-tree','-r',rev,'--','src/transport');
+const files=new Map(tree.split('\n').filter(Boolean).map(line=>{
+  const [meta,path]=line.split('\t');
+  return [path,meta.split(' ')[2]];
+}));
+if(!files.size) throw Error('Run from pino-core root');
+const contracts=[], seen=new Set(), errors=[];
+const bind=(surface,name,pin,acl)=>{
+  const source='src/transport/'+surface+'/'+name+'.ts';
+  const current=files.get(source)===pin;
+  if(!current) errors.push('Review '+source);
+  return (path,input,output,policy=acl,method='GET')=>{
+    const key=[surface,method,path].join(' ');
+    if(seen.has(key)||!output||!policy) throw Error(key);
+    seen.add(key);
+    contracts.push({surface,method,path,input,output,acl:policy,source,pin,
+      status:current?'transport-reviewed':'review-required',
+      capabilitiesForThisOperation:{bulkWrite:false,jsonImport:false,jsonExport:false}});
+  };
+};
+const page=['limit=50','offset=0'], filters=[...page,'search','status','level','pathProgramId','category'];
+const catalog='catalog.learning.view';
+const mission='learning/missions';
+for(const [surface,pin,acl] of [
+  ['ho','bfdea34b1c0c13ec3e4f5e7ab01d72637fd954b4',catalog],
+  ['bo','333e7f8cf43e6de7f6ec908fb627e83d1ffbdbcc','BO entry + (catalog.learning.view OR student.mission_assignment.view with authorized Center scope, assignment-only restricted to PINO Afterschool)'],
+  ['tos','2dc28bae286c50287f45bcb684976e39660deaba','TOS staff proof + '+catalog+' / PINO Afterschool']
+]){
+  const add=bind(surface,'learning-mission-transport',pin,acl);
+  add(mission,surface==='tos'?[...page,'search']:surface==='ho'?[...filters,'tagId[] (repeat tagId)']:filters,
+    surface==='tos'?'ACTIVE Afterschool missions':'Mission list with Staging tags');
+  add(mission+'/{missionId}',['missionId UUID'],surface==='bo'?'Mission with Staging tags':'Mission');
+  if(surface==='tos')add(mission+'/eligible',['centerId!','runningClassId!','studentId!','localDate!','teachingContextKey!',...page],
+    'Eligible mission projection','projectTosEligibleMissions checks staff proof and teaching context');
+}
+const spec=bind('ho','specialty-v2-founder-transport','fe30615ed80f8d0047f20125d0cee113c8d289e2',catalog);
+spec('learning/specialties',[...page,'search','status','pathProgramId'],'Specialty V2 page');
+spec('learning/specialties/path-options',[],'Canonical path options');
+spec('learning/specialties/{id}',['id!'],'Specialty V2 detail');
+bind('bo','specialty-foundation-transport','a36008df43f3c7d0a0c2ff1927df98a71f1d6d4c',catalog+' scoped by path')(
+  'specialty/catalog',['pathProgramId (dispatcher body)'],'SpecialtyFoundationService.catalog');
+const item=bind('ho','pinoria-item-transport','f355691efe70251fd1c31cc07f977da9cda28351','pinoria.item.view');
+item('pinoria/items',[],'Item list including set summaries');
+item('pinoria/items/{id}',['id UUID'],'Item or set detail');
+item('pinoria/items',['itemInput: key, displayName, type, slot, asset, positionX, positionY','see itemInput/setInput for variants','owned upload','CREATE evidence'],'Created item','pinoria.item.manage','POST');
+const garden=bind('ho','pinoria-garden-catalog-transport','4fd6ffccb73e5310583b8ce9ea0ea3852460511c','authorizeFounderHo');
+for(const resource of ['items','roots']){
+  const path='pinoria/garden/'+resource;
+  garden(path,[],'Garden '+resource+' list');
+  garden(path+'/{id}',['id!'],'Garden '+resource+' detail');
+}
+garden('pinoria/garden/templates/{worldId}',['worldId!'],'worldId, revision, status, layoutKey or null');
+const args=process.argv.slice(2);
+const query=args.filter(x=>x!=='--check').join(' ').toLowerCase();
+const matches=x=>JSON.stringify(x).toLowerCase().includes(query);
+const index=[...files].map(([source,blob])=>({source,blob,
+  reviewedOperations:contracts.filter(x=>x.source===source&&x.status==='transport-reviewed').length}));
+const results=contracts.filter(matches);
+const sources=index.filter(x=>matches(x)||results.some(c=>c.source===x.source));
+console.log(JSON.stringify({schemaVersion:1,rev,scope:'Staging, selected operations only. File index is discovery, not API coverage. Surface is not proof of active client use. ! = required. Check upstream routers, services and live callers before reuse.',
+  totalFiles:index.length,totalOperations:contracts.length,errors,contracts:results,sources},null,2));
+if(args.includes('--check')&&errors.length)process.exitCode=1;
