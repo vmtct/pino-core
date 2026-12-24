@@ -21,6 +21,29 @@ export async function dispatchPinoriaItemTransport(env:Env,context:RequestContex
   if(principal.externalProvider!=="local_password")throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Pinoria Item V1 requires a canonical authenticated HO session",category:"forbidden",httpStatus:403});
   await access.authorizeFounderHo(principal);
   const method=request.method.toUpperCase(),body=method==="GET"?{}:objectBody(request.body),service=new PinoriaItemService(env.DB),sets=new PinoriaSetService(env.DB,env.MEDIA);
+  if(path==="pinoria/items/gift-audiences"&&context.environment==="staging"){
+    if(method==="GET"){
+      await authorize(access,principal,"pinoria.item.view");
+      return ok((await env.DB.prepare("SELECT i.id,i.item_key AS key,i.revision,g.audience FROM pinoria_items i LEFT JOIN pinoria_gift_audience g ON g.item_id=i.id ORDER BY i.id").all()).results);
+    }
+    if(method!=="POST")return null;
+    await authorize(access,principal,"pinoria.item.manage");
+    if(!Array.isArray(body.items)||!body.items.length||body.items.length>500)invalid("Expected 1-500 items");
+    const items=body.items.map(raw=>{
+      const x=objectBody(raw);
+      if(!["MALE","FEMALE","ALL",null].includes(x.audience as string|null)||!["MALE","FEMALE","ALL",null].includes(x.previous as string|null))invalid("Invalid gift audience");
+      return {id:canonical<"pinoria_item">(string(x.id)),key:string(x.key),revision:positive(x.revision),previous:x.previous,audience:x.audience};
+    });
+    if(new Set(items.map(x=>x.id)).size!==items.length)invalid("Duplicate item");
+    const ev=await evidence(request,"PIS_AUDIENCE",items,principal.userId);
+    try{
+      await env.DB.prepare("INSERT INTO pinoria_gift_sync(command_id,fingerprint,actor_id,items,created_at) VALUES(?,?,?,?,?) ON CONFLICT(command_id) DO NOTHING")
+       .bind(ev.idempotencyKeyHash,ev.requestFingerprint,principal.userId,JSON.stringify(items),new Date().toISOString()).run();
+    }catch(e){if(String(e).includes("GIFT_SYNC_STALE"))conflict("Refresh Staging catalog");throw e;}
+    const receipt=await env.DB.prepare("SELECT fingerprint FROM pinoria_gift_sync WHERE command_id=?").bind(ev.idempotencyKeyHash).first<{fingerprint:string}>();
+    if(receipt?.fingerprint!==ev.requestFingerprint)conflict("Different sync payload");
+    return ok({count:items.length});
+  }
   if(path==="pinoria/items/uploads"&&method==="POST"){
     await authorize(access,principal,"pinoria.item.manage");return upload(env,principal,request,body);
   }

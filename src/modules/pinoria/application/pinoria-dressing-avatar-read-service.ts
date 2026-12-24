@@ -14,17 +14,10 @@ export type DressingDisplayItem = Readonly<{ itemId: string; displayName: string
   image: { mimeType: "image/png" | "image/webp"; bytesBase64: string } }>;
 const MAX_BYTES = 10 * 1024 * 1024;
 const SQL = `WITH eligible AS (
- SELECT DISTINCT ps.id self_id FROM student_visits v
- JOIN centers c ON c.id=v.center_id AND c.status='active'
- JOIN student_profile_identity_view sp ON sp.id=v.student_profile_id AND sp.status='ACTIVE'
- JOIN person_student_profile_links pl ON pl.student_profile_id=v.student_profile_id
- JOIN pinoria_selfs ps ON ps.person_id=pl.person_id AND ps.status='ACTIVE'
- WHERE v.id=? AND v.center_id=? AND v.checked_out_at IS NULL
- AND EXISTS (SELECT 1 FROM student_center_affiliations a
-  WHERE a.student_profile_id=v.student_profile_id AND a.center_id=v.center_id)
+ SELECT visit_id,self_id FROM pinoria_student_house_gift_subjects WHERE visit_id=? AND center_id=?
 ), gift_seed(seed) AS (VALUES (?))
 SELECT e.self_id,i.id item_id,i.display_name,i.revision,i.slot,i.asset_key,i.asset_mime_type,i.asset_byte_size,i.asset_sha256
-FROM eligible e CROSS JOIN pinoria_items i
+FROM eligible e JOIN pinoria_gift_eligible_items g ON g.visit_id=e.visit_id AND g.self_id=e.self_id JOIN pinoria_items i ON i.id=g.item_id
 WHERE (SELECT count(*) FROM eligible)=1 AND i.status='PUBLISHED'
  AND i.item_type IN ('WEARABLE','ACCESSORY') AND i.check_in_item=1
  AND length(trim(i.display_name))>0 AND length(trim(i.asset_key))>0

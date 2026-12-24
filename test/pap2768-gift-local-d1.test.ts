@@ -56,6 +56,8 @@ it("MIG-0222 populated actual local D1: mounted Station ACL, waitUntil, atomic G
  const before=await snapshot();
  await applyD1Migrations(db,[e.TEST_MIGRATIONS[index]!]);expect(await snapshot()).toEqual(before);
  await applyD1Migrations(db,[e.TEST_MIGRATIONS[index]!]);expect(await snapshot()).toEqual(before);
+ await applyD1Migrations(db,e.TEST_MIGRATIONS.filter(m=>m.name.startsWith("0244_pinoria_gift")||m.name.startsWith("0246_pinoria_staff_session_gift")));
+ await db.prepare("INSERT INTO pinoria_gift_audience VALUES(?,'ALL')").bind(gift.id).run();
  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
  let blockWorker=false,unblock=()=>{};
  const mediaGate=new Promise<void>(resolve=>{unblock=resolve;});
