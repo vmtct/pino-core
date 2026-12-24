@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
-import {createCoreMissionLessonReader,dispatchCoreMissionLessonCandidate,dispatchCoreMissionLessonRpcCandidate} from "../src/modules/learning-mission/application/lesson-reader-native.ts";
+import {createPublishedLessonReader,createCoreMissionLessonReader,dispatchCoreMissionLessonCandidate,dispatchCoreMissionLessonRpcCandidate} from "../src/modules/learning-mission/application/lesson-reader-native.ts";
 
 const id=n=>"01900000-0000-7000-8000-"+String(n).padStart(12,"0");
 const C=id(1),S=id(2),M=id(3),U=id(4),T=id(5),R=id(6),PATH=id(7),A=id(8),B="4398156e-326f-818f-b5fd-ee8985581e43",mediaId="4398156e-326f-818f-b5fd-ee8985581e44",date="2026-12-17";
@@ -20,12 +20,13 @@ function setup(useDefaultMedia=false){
   getAuthorizedCenterScope:async()=>({global:false,centerIds:[C]}),
   authorize:async(_p,key,r)=>{if(key!=="session.roster.view"||r.centerId!==C||r.runningClassId!==R||r.pathId!==PATH)denied();}};
  const projector={projectDay:async()=>({centerId:C,localDate:date,occurrences:[{runningClassId:R,teachingContextKey:scope.teachingContextKey,occurrence:{status:"PROJECTED",centerId:C,runningClassId:R,localDate:date,pathProgramId:PATH},roster:roster?[{studentProfileId:S,status:"CANDIDATE"}]:[]}]})};
- const reader=createCoreMissionLessonReader({db,access,projector,getProof:async()=>{proofCalls++;return {staffMemberId:T,active};},authorizeLessonRead:async(p,s,m)=>{if(!feature||p.userId!==U||s.centerId!==C||m!==M)denied();},
+ const deps={db,access,projector,getProof:async()=>{proofCalls++;return {staffMemberId:T,active};},authorizeLessonRead:async(p,s,m)=>{if(!feature||p.userId!==U||s.centerId!==C||m!==M)denied();},
   getEditorialMapping:async m=>mapping?{missionId:m,reference:B,revision:"R1",admitted:true}:null,allowedRoots:[B],client:{
    page:async p=>{providerCalls++;return {id:p};},children:async()=>{providerCalls++;return {results:[{id:mediaId,type:"image",image:{type:"file",file:{url:"https://assets.example.test/private"}}}],has_more:false};}},
-  allowedMediaHosts:["assets.example.test"],...(useDefaultMedia?{}:{fetchMedia:async()=>{mediaCalls++;return new Response(Uint8Array.from([137,80,78,71,13,10,26,10]),{headers:{"content-type":"image/png"}});}})});
+  allowedMediaHosts:["assets.example.test"],...(useDefaultMedia?{}:{fetchMedia:async()=>{mediaCalls++;return new Response(Uint8Array.from([137,80,78,71,13,10,26,10]),{headers:{"content-type":"image/png"}});}})};
+ const reader=createCoreMissionLessonReader(deps);
  const dispatch=(path=route(),method="GET",c=ctx,p=principal)=>dispatchCoreMissionLessonCandidate(reader,c,p,{path,method});
- return {dbNative,reader,dispatch,setActive:v=>active=v,setFeature:v=>feature=v,setRoster:v=>roster=v,setMapping:v=>mapping=v,stats:()=>({proofCalls,providerCalls,mediaCalls})};
+ return {dbNative,deps,reader,dispatch,setActive:v=>active=v,setFeature:v=>feature=v,setRoster:v=>roster=v,setMapping:v=>mapping=v,stats:()=>({proofCalls,providerCalls,mediaCalls})};
 }
 test("native Core authorization + actual AssignmentService SQLite read, private JSON and media",async()=>{const x=setup();try{
  const r=await x.dispatch();assert.equal(r.status,200);assert.equal(r.headers.get("cache-control"),"private, no-store");const data=await r.json();assert.ok(data.data.blocks[0].mediaPath);assert.ok(!JSON.stringify(data).includes("assets.example"));assert.equal(x.stats().providerCalls,2);assert.ok(x.stats().proofCalls>=2);
@@ -109,4 +110,23 @@ test("private media never follows redirects or returns redirected bytes",async()
   const result=await x.dispatch(route().replace("/lesson-plan?","/lesson-plan/media/"+mediaId+"?"));
   assert.equal(result.status,404);assert.deepEqual(calls,[["https://assets.example.test/private","manual",undefined]]);
  }finally{globalThis.fetch=original;x?.dbNative.close();}
+});
+
+test('PMS private Reader enforces assignment, ACL and active version without a provider',async()=>{
+ const x=setup();
+ try{
+  x.dbNative.exec("CREATE TABLE learning_missions(id TEXT,code TEXT,name TEXT,version INTEGER,status TEXT)");
+  x.dbNative.prepare("INSERT INTO learning_missions VALUES (?,?,?,1,'ACTIVE')").run(M,'AC','Lesson');
+  const data={schema:'pino.lesson/1',missionId:M,code:'AC',version:1,revision:1,sections:Array.from({length:8},(_,i)=>({heading:String(i),markdown:'- [ ] A',checklist:['A']}))};
+  const raw=JSON.stringify(data),sha256=(await import('node:crypto')).createHash('sha256').update(raw).digest('hex');
+  let gets=0;
+  const reader=createPublishedLessonReader(x.deps,{get:async()=>{gets++;return {size:raw.length,text:async()=>raw}}},{...data,sha256});
+  const read=()=>dispatchCoreMissionLessonCandidate(reader,{...ctx,environment:'staging'},principal,{path:route(),method:'GET'}).catch(e=>e);
+  const result=await read();
+  assert.equal(result.status,200);assert.equal((await result.json()).data.blocks.length,16);
+  x.setFeature(false);assert.notEqual((await read()).status,200);x.setFeature(true);
+  x.dbNative.exec("UPDATE learning_missions SET version=2");assert.notEqual((await read()).status,200);
+  x.dbNative.exec("UPDATE learning_missions SET version=1; UPDATE student_mission_assignments SET status='CANCELLED'");
+  assert.equal((await read()).status,403);assert.equal(gets,1);assert.equal(x.stats().providerCalls,0);
+ }finally{x.dbNative.close()}
 });
