@@ -1,3 +1,4 @@
+import { academy } from "./academy";
 import { dispatchReceptionSubmit } from "./reception-submit-transport";
 import { dispatchReceptionLookup } from "./reception-lookup-transport";
 import { StaffCenterAssignmentReader } from "../../modules/access-control/application/staff-center-assignment";
@@ -74,6 +75,7 @@ async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,re
     if(!principal)throw new Error("ACCESS_PRINCIPAL_RESOLVER_REQUIRED");
     if(support){
       const photoPath=request.path.replace(/^\/+|\/+$/g,"");
+      if(photoPath==="training/academy") throw new DomainError({code:ErrorCode.AccessSupportSessionReadOnly,message:"Academy requires Staff access",category:"forbidden",httpStatus:403});
       if(photoPath==="reception/intake/lookup" || photoPath==="reception/intake/submit") throw new DomainError({code:ErrorCode.AccessSupportSessionReadOnly,message:"Reception intake unavailable in support sessions",category:"forbidden",httpStatus:403});
       if(photoPath.startsWith("timekeeping/photo/"))
         throw new DomainError({code:ErrorCode.AccessSupportSessionReadOnly,message:"Staff camera evidence is unavailable in support sessions",category:"forbidden",httpStatus:403});
@@ -107,6 +109,7 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   const duty = staffDutyService(env, access);
   const checkInExceptions = unscheduledCheckInService(env, access);
 
+  if (path === "training/academy" && env.APP_ENV === "staging" && principal.externalProvider !== "support") return academy(env.DB,access,principal,method,input,request.idempotencyKey);
   if (path === "training/self" && method === "GET") return { data: await training.listSelf(principal) };
   const trainingLesson = path.match(/^training\/assignments\/([0-9a-f-]{36})\/lessons\/complete$/);
   if (trainingLesson && method === "POST") return { data: await training.completeLesson(context, principal, parseCanonicalId<"workforce_training_assignment">(trainingLesson[1]!), { lessonKey: stringField(input.lessonKey), replay: await trainingReplay(request, input) }) };

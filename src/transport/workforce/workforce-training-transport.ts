@@ -28,6 +28,13 @@ async function executeWorkforceTrainingWithPrincipal(env:Env,request:WorkforceTr
     await access.authorizeSurface(principal,"BO",{});
     const service=new WorkforceInternalTrainingService(env.DB,access);
     const method=request.method.toUpperCase(); const path=request.path.replace(/^\/+|\/+$/g,""); const body=objectBody(request.body);
+    if(env.APP_ENV==="staging"&&method==="GET"&&path==="academy/feedback"){
+      const centerId=parseCanonicalId<"center">(stringField(body.centerId));
+      await access.authorize(principal,"workforce.training.view",{centerId});
+      const offset=queryInt(body.offset,0,0,1_000_000,"offset");
+      const rows=await env.DB.prepare("SELECT request_id AS id,module_code AS code,content_revision AS version,slide_id AS slideId,message AS text,created_at AS created FROM workforce_academy_feedback WHERE center_id=? ORDER BY created_at,request_id LIMIT 100 OFFSET ?").bind(centerId,offset).all();
+      return ok({data:rows.results},context.requestId);
+    }
     if(path==="catalog"&&method==="GET")return ok({data:await service.listCatalog(principal)},context.requestId);
     if(path==="assignments"&&method==="GET")return ok({data:await service.listAssignments(principal,{
       limit:queryInt(body.limit,25,1,100,"limit"),offset:queryInt(body.offset,0,0,1_000_000,"offset"),query:optionalString(body.query),

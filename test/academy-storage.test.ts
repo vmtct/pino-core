@@ -1,0 +1,31 @@
+import {env} from 'cloudflare:test';
+import {it,expect} from 'vitest';
+import {assignStaffCenter} from './helpers/workforce-center-fixture';
+import {createCanonicalId,parseCanonicalId} from '../src/platform/ids/canonical-id';
+import {academy} from '../src/transport/workforce/academy';
+import {revision} from '../src/modules/workforce/application/academy-engine';
+import type {AccessPrincipal} from '../src/modules/access-control/domain/types';
+
+it('isolates Staff progress by Center, rejects cross-Center access and deduplicates feedback',async()=>{
+ const db=env.DB,staff=createCanonicalId<'staff_member'>(),at=new Date().toISOString();
+ await db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,'Academy learner','active',?,?)").bind(staff,at,at).run();
+ const ids=[createCanonicalId<'center'>(),createCanonicalId<'center'>(),createCanonicalId<'center'>()];
+ for(const id of ids)await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,'Academy','Asia/Ho_Chi_Minh','active',?,?)").bind(id,'ac-'+id,at,at).run();
+ const {userId}=await assignStaffCenter(db,staff,ids[0]!);
+ await assignStaffCenter(db,staff,ids[1]!);
+ const who:AccessPrincipal={staffMemberId:staff,userId:parseCanonicalId<'access_user'>(userId),externalProvider:'local_password',externalSubject:userId,email:'training@example.test'};
+ const access={authorize:(_p:AccessPrincipal,k:string)=>{expect(['workforce.training.view_self','workforce.training.progress_self']).toContain(k);return Promise.resolve()}};
+ const base={code:'AC-00',version:revision,action:'begin',rev:0};
+ const call=(centerId:string,fields:Record<string,unknown>,key=crypto.randomUUID())=>academy(db,access,who,'POST',{...base,centerId,...fields},key);
+ await expect(call(ids[2]!,{})).rejects.toMatchObject({httpStatus:403});
+ for(const center of ids.slice(0,2)){
+  const key=crypto.randomUUID();
+  expect(await call(center,{},key)).toMatchObject({data:{rev:1,pos:0}});
+  expect(await call(center,{},key)).toMatchObject({data:{rev:1,pos:0}});
+  await expect(call(center,{})).rejects.toMatchObject({httpStatus:409});
+  await expect(call(center,{rev:1,action:'start'})).rejects.toMatchObject({httpStatus:400});
+  const note={action:'feedback',slideId:'overview',text:'Review'},id=crypto.randomUUID();
+  await call(center,note,id);await call(center,note,id);
+  expect(await db.prepare('SELECT count(*) AS n FROM workforce_academy_feedback WHERE staff_id=? AND center_id=?').bind(staff,center).first('n')).toBe(1);
+ }
+});
