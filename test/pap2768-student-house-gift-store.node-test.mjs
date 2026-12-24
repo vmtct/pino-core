@@ -87,13 +87,13 @@ function fixture() {
 
 
 import { StudentHouseGiftStore, STUDENT_HOUSE_GIFT_PERMISSION } from "../src/modules/pinoria/application/pinoria-student-house-gift-store.ts";
-const schema=readFileSync(new URL("../migrations/0222_pinoria_student_house_gift.sql",import.meta.url),"utf8")+readFileSync(new URL("../migrations/0244_pinoria_gift_visit_order.sql",import.meta.url),"utf8");
+const schema=readFileSync(new URL("../migrations/0222_pinoria_student_house_gift.sql",import.meta.url),"utf8")+readFileSync(new URL("../migrations/0244_pinoria_gift_visit_order.sql",import.meta.url),"utf8")+readFileSync(new URL("../migrations/0246_pinoria_staff_session_gift.sql",import.meta.url),"utf8");
 const visit=id(30),center=id(10),self=id(2),actor=id(1),staff=id(31),role=id(32),gift=id(8),oldBack=id(9);
 const actorContext={...context,requestId:id(60),actor:{actorType:"user",actorId:actor,subject:"synthetic-qa"}};
 const policyRef="synthetic-house-ambient";
 const clock=()=>new Date(now);
-function offers(db,renderedIds=null){
- const candidates=db.prepare("WITH gift_seed(seed) AS (VALUES (?)) SELECT item_id itemId,revision,slot,asset_sha256 sha FROM pinoria_student_house_gift_candidates WHERE self_id=? ORDER BY "+giftOrder("item_id", "(SELECT seed FROM gift_seed)")+" LIMIT 3").all(visit,self).map(x=>({...x}));
+function offers(db,renderedIds=null,seed=visit){
+ const candidates=db.prepare("WITH gift_seed(seed) AS (VALUES (?)) SELECT item_id itemId,revision,slot,asset_sha256 sha FROM pinoria_student_house_gift_candidates WHERE self_id=? ORDER BY "+giftOrder("item_id", "(SELECT seed FROM gift_seed)")+" LIMIT 3").all(seed,self).map(x=>({...x}));
  return {candidates,rendered:renderedIds===null?candidates:candidates.filter(x=>renderedIds.includes(x.itemId))};
 }
 function state(db){return db.prepare("SELECT * FROM pinoria_student_house_gift_jobs WHERE visit_id=?").get(visit);}
@@ -115,7 +115,9 @@ async function setup(){
  }
  db.prepare("INSERT INTO pinoria_self_item_ownership(self_id,item_id,status,revision,provenance,last_actor_user_id,last_reason,first_granted_at,updated_at) VALUES(?,?,'ACTIVE',1,'BO_MANUAL',?,'fixture',?,?)").run(self,oldBack,actor,now,now);
  await save(slots({HAIR:id(4),FACE:id(5),OUTFIT:id(6),BACK:oldBack}));
+ db.exec("CREATE TABLE persons(id TEXT PRIMARY KEY,gender TEXT);CREATE TABLE workforce_timekeeping_sessions(id TEXT PRIMARY KEY, staff_member_id TEXT,center_id TEXT,status TEXT,check_out_at TEXT)");
  db.exec(schema);
+ db.exec("INSERT INTO pinoria_gift_audience SELECT id,'ALL' FROM pinoria_items");
  const store=new StudentHouseGiftStore(wrapper,clock);
  const input=(overrides={})=>({context:actorContext,actorId:actor,staffId:staff,visitId:visit,centerId:center,selfId:self,visitVersion:1,policyRef,idempotencyKey:"pap2768-unique-fixture",offers:offers(db),action:"SELECT",itemId:gift,...overrides});
  return {...f,store,input};
@@ -173,11 +175,11 @@ it("candidate additive schema composes with every current numbered migration",as
  const {readdirSync}=await import("node:fs");
  const db=new DatabaseSync(":memory:");
  try{
-  const files=readdirSync(new URL("../migrations/",import.meta.url)).filter(x=>x.endsWith(".sql")&&x!=="0244_pinoria_gift_visit_order.sql"&&x!=="0222_pinoria_student_house_gift.sql").sort();
+  const files=readdirSync(new URL("../migrations/",import.meta.url)).filter(x=>x!=="0246_pinoria_staff_session_gift.sql"&&x.endsWith(".sql")&&x!=="0244_pinoria_gift_visit_order.sql"&&x!=="0222_pinoria_student_house_gift.sql").sort();
   for(const file of files)db.exec(readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
   const before=db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table'").get().n;
   db.exec(schema);
-  assert.equal(db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table'").get().n,before+1);
+  assert.equal(db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table'").get().n,before+2);
   for(const view of ["pinoria_student_house_gift_subjects","pinoria_student_house_gift_candidates","pinoria_student_house_gift_authority"]) assert.equal(db.prepare("SELECT count(*) n FROM "+view).get().n,0);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check(pinoria_student_house_gift_jobs)").all(),[]);
   assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check,"ok");
@@ -436,4 +438,46 @@ it("Student House validates paired media at the worn revision",async()=>{
  assert(!JSON.stringify(data).includes("uploads"));
  files.get(back.key).arrayBuffer=async()=>Uint8Array.of(4).buffer;
  assert.equal(await read(),null);
+});
+
+function openStaff(f){
+ f.db.prepare("INSERT INTO person_staff_member_links VALUES(?,?)").run(staff,id(12));
+ f.db.prepare("INSERT INTO workforce_timekeeping_sessions VALUES(?,?,?,'OPEN',NULL)").run(id(88),staff,center);
+ const choices=offers(f.db,null,id(88));
+ return f.input({visitId:id(88),offers:choices,itemId:choices.rendered[0].itemId});
+}
+each("authorized Staff self grant settles exactly once",async f=>{
+ const cmd=openStaff(f);
+ await f.store.accept(cmd);
+ assert.equal(await f.store.checkPending(cmd.visitId),"READY");
+ assert.equal((await f.store.settle(context,cmd.visitId,cmd.offers)).state,"COMMITTED");
+ await assert.rejects(f.store.accept({...cmd,idempotencyKey:"another-grant-attempt"}));
+ assert.equal(f.db.prepare("SELECT count(*) n FROM pinoria_student_house_gift_jobs").get().n,1);
+});
+each("Staff checkout blocks pending gift",async f=>{
+ const cmd=openStaff(f);
+ await f.store.accept(cmd);
+ f.db.prepare("UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?").run(now);
+ assert.equal(await f.store.checkPending(cmd.visitId),"CLOSED");
+ await assert.rejects(f.store.settle(context,cmd.visitId,cmd.offers));
+});
+
+each("Staff grant requires same Center and Gift permission even for self",async f=>{
+ const cmd=openStaff(f);
+ await assert.rejects(f.store.accept({...cmd,centerId:id(50)}),status(403));
+ f.db.exec("DELETE FROM access_role_permissions");
+ await assert.rejects(f.store.accept(cmd),status(403));
+ assert.equal(f.db.prepare("SELECT count(*) n FROM pinoria_student_house_gift_jobs").get().n,0);
+});
+
+each("male learner cannot accept female offer even with stale manifest",async f=>{
+ const cmd=f.input();
+ f.db.prepare("INSERT INTO persons VALUES(?,?)").run(id(12),"MALE");
+ f.db.prepare("UPDATE pinoria_gift_audience SET audience='FEMALE' WHERE item_id=?").run(gift);
+ await assert.rejects(f.store.accept(cmd),status(409));
+});
+each("change of audience before settlement rolls back gift",async f=>{
+ const cmd=f.input();await f.store.accept(cmd);
+ f.db.prepare("UPDATE pinoria_gift_audience SET audience='FEMALE' WHERE item_id=?").run(gift);
+ await assert.rejects(f.store.settle(context,visit,cmd.offers));
 });

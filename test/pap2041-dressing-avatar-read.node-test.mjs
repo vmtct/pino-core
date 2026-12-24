@@ -12,6 +12,36 @@ function fixture() {
  const db=new DatabaseSync(":memory:");
  const fixtureAt="2026-11-16T03:00:00.000Z";
  db.exec(`
+ CREATE TABLE pinoria_gift_audience(item_id TEXT PRIMARY KEY,audience TEXT);
+ CREATE VIEW pinoria_gift_eligible_items AS
+ SELECT s.visit_id,s.self_id,i.id item_id
+ FROM pinoria_student_house_gift_subjects s
+ JOIN pinoria_selfs ps ON ps.id=s.self_id
+ LEFT JOIN persons p ON p.id=ps.person_id
+ CROSS JOIN pinoria_items i
+ LEFT JOIN pinoria_gift_audience g ON g.item_id=i.id
+ WHERE i.check_in_item=1 AND (g.audience='ALL' OR g.audience=p.gender
+ OR EXISTS(SELECT 1 FROM workforce_timekeeping_sessions t WHERE t.id=s.visit_id AND t.status='OPEN'));
+ CREATE TABLE workforce_timekeeping_sessions(id TEXT,staff_member_id TEXT,center_id TEXT,status TEXT,check_out_at TEXT);
+ CREATE TABLE workforce_staff_members(id TEXT,status TEXT);
+ CREATE TABLE person_staff_member_links(staff_member_id TEXT,person_id TEXT);
+ CREATE VIEW pinoria_student_house_gift_subjects AS
+ SELECT v.id visit_id,v.center_id,1 visit_version,p.id self_id,1 self_version
+ FROM student_visits v JOIN centers c ON c.id=v.center_id AND c.status='active'
+ JOIN student_profile_identity_view sp ON sp.id=v.student_profile_id AND sp.status='ACTIVE'
+ JOIN person_student_profile_links l ON l.student_profile_id=v.student_profile_id
+ JOIN pinoria_selfs p ON p.person_id=l.person_id AND p.status='ACTIVE'
+ WHERE v.checked_out_at IS NULL
+ AND EXISTS(SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=v.student_profile_id AND a.center_id=v.center_id)
+ UNION ALL
+ SELECT t.id,t.center_id,1,p.id,1
+ FROM workforce_timekeeping_sessions t
+ JOIN centers c ON c.id=t.center_id AND c.status='active'
+ JOIN workforce_staff_members w ON w.id=t.staff_member_id AND w.status='active'
+ JOIN person_staff_member_links l ON l.staff_member_id=t.staff_member_id
+ JOIN pinoria_selfs p ON p.person_id=l.person_id AND p.status='ACTIVE'
+ WHERE t.status='OPEN' AND t.check_out_at IS NULL
+ AND NOT EXISTS(SELECT 1 FROM student_visits v WHERE v.id=t.id);
  CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);
  CREATE TABLE persons(id TEXT PRIMARY KEY,full_name TEXT,gender TEXT,mobile TEXT,birth_year INTEGER,birth_month INTEGER,birth_day INTEGER,
   birth_precision TEXT NOT NULL DEFAULT 'UNKNOWN',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1);
@@ -44,6 +74,7 @@ function fixture() {
   .run(id(4),id(5),"STUDENT_PINORIA_PROVISIONING",fixtureAt);
  db.prepare("INSERT INTO student_center_affiliations VALUES (?,?)").run(id(4),id(1));
  db.prepare("INSERT INTO pinoria_selfs VALUES (?,?,?)").run(id(6),id(5),"ACTIVE");
+ db.exec("CREATE TRIGGER defaults AFTER INSERT ON pinoria_items BEGIN INSERT INTO pinoria_gift_audience VALUES(NEW.id,'ALL'); END;");
  const item=(n,name,status="PUBLISHED",type="WEARABLE",key="item/"+n,hash=sha,check=1)=>db.prepare("INSERT INTO pinoria_items VALUES (?,?,1,?,'image/png',?,?,?,?,?,'BACK')").run(id(n),name,key,image.length,hash,status,type,check);
  item(10,"A owned");item(11,"B revoked");item(12,"C available");item(13,"D available","PUBLISHED","ACCESSORY");item(14,"E available");item(15,"AA draft","DRAFT");item(16,"AA set","PUBLISHED","SET");item(17,"AA invalid","PUBLISHED","WEARABLE","item/17","bad");item(18,"AA unmarked","PUBLISHED","WEARABLE","item/18",sha,0);item(19,"AA unset","PUBLISHED","WEARABLE","item/19",sha,null);
  db.prepare("INSERT INTO pinoria_self_item_ownership VALUES (?,?,?)").run(id(6),id(10),"ACTIVE");
@@ -94,6 +125,7 @@ test("actual full migrated SQLite schema, canonical fixture and immutable projec
   run("INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at) VALUES(?,?,?,?,?,?)",id(3),id(4),id(1),at,at,at);
   for(const n of [10,11,12,13,14])run("INSERT INTO pinoria_items(id,item_key,display_name,item_type,slot,status,asset_key,asset_mime_type,asset_byte_size,asset_sha256,position_x,position_y,scale,revision,created_by_user_id,created_at,updated_at,published_at) VALUES(?,?,?,'WEARABLE','HAIR','PUBLISHED',?,'image/png',?,?,0,0,1,1,?,?,?,?)",id(n),"pap2041-"+n,"QA Item "+n,"pinoria/item/uploads/"+n,image.length,sha,id(90),at,at,at);
   assert.equal(db.prepare("SELECT count(*) n FROM pinoria_items WHERE check_in_item<>0").get().n,0);
+  db.exec("INSERT INTO pinoria_gift_audience SELECT id,'ALL' FROM pinoria_items");
   for(const n of [10,11,12,13,14])run("UPDATE pinoria_items SET check_in_item=1 WHERE id=?",id(n));
   run("INSERT INTO pinoria_self_item_ownership(self_id,item_id,status,revision,provenance,last_actor_user_id,last_reason,first_granted_at,updated_at) VALUES(?,?,'ACTIVE',1,'BO_MANUAL',?,'QA',?,?)",id(6),id(10),id(90),at,at);
   const conn={prepare(sql){assert.match(sql,/^WITH eligible/);return{bind(...args){return{all:async()=>({results:db.prepare(sql).all(...args)})}}}}};
@@ -131,4 +163,15 @@ test("same visit survives reload and CMS rename, new visits vary the subset",()=
    groups.add(ids(items).sort().join(","));
  }
  assert.ok(groups.size>1);
+}));
+
+test("only matching or universal gifts before top three",()=>withF(async f=>{
+ f.db.exec("UPDATE pinoria_gift_audience SET audience='FEMALE'");
+ assert.deepEqual(await f.read(),[]);
+ f.db.exec("UPDATE persons SET gender='MALE'");
+ assert.deepEqual(await f.read(),[]);
+ f.db.exec("UPDATE persons SET gender='FEMALE'");
+ assert.equal((await f.read()).length,3);
+ f.db.exec("DELETE FROM pinoria_gift_audience");
+ assert.deepEqual(await f.read(),[]);
 }));
