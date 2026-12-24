@@ -37,13 +37,14 @@ export async function dispatchWorkforceTimekeepingTransport(
       throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Photo evidence access denied",category:"forbidden",httpStatus:403});
     }
     const authorizeCenter = async (p: AccessPrincipal, centerId: CanonicalId<"center">) => {
-      // Founder may review without an employee profile. Recheck on every list and media read.
-      if (!p.staffMemberId && (context.environment !== "staging" ||
-          !(await access.hasFounderCenterAuthority(p, centerId)))) {
-        throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Photo evidence access denied",category:"forbidden",httpStatus:403});
-      }
       await access.authorizeSurface(p,"BO",{centerId});
       await access.authorize(p,"staff.timekeeping.view",{centerId});
+      // PAP-3008: only the protected GLOBAL Founder has implicit photo review
+      // authority at an active Center. Revalidate it on every sensitive read.
+      if (context.environment === "staging" && await access.hasFounderCenterAuthority(p, centerId)) return;
+      if (!p.staffMemberId) {
+        throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Photo evidence access denied",category:"forbidden",httpStatus:403});
+      }
       await access.authorize(p,"staff.timekeeping.photo.view",{centerId});
     };
     if (evidencePath === "workforce/timekeeping/photo-evidence") {
