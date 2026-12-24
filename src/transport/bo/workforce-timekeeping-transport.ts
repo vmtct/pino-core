@@ -32,11 +32,16 @@ export async function dispatchWorkforceTimekeepingTransport(
   if (evidencePath === "workforce/timekeeping/photo-evidence" ||
       /^workforce\/timekeeping\/[0-9a-f-]{36}\/photo\/[0-9a-f-]{36}\/(status|media)$/.test(evidencePath)) {
     if ((context.environment !== "staging" && context.environment !== "development") ||
-        principal.externalProvider !== "local_password" || !principal.staffMemberId ||
+        principal.externalProvider !== "local_password" ||
         (context.actor?.actorType === "user" && context.actor.support)) {
       throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Photo evidence access denied",category:"forbidden",httpStatus:403});
     }
     const authorizeCenter = async (p: AccessPrincipal, centerId: CanonicalId<"center">) => {
+      // Founder may review without an employee profile. Recheck on every list and media read.
+      if (!p.staffMemberId && (context.environment !== "staging" ||
+          !(await access.hasFounderCenterAuthority(p, centerId)))) {
+        throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Photo evidence access denied",category:"forbidden",httpStatus:403});
+      }
       await access.authorizeSurface(p,"BO",{centerId});
       await access.authorize(p,"staff.timekeeping.view",{centerId});
       await access.authorize(p,"staff.timekeeping.photo.view",{centerId});
