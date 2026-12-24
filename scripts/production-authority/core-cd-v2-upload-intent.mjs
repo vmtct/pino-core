@@ -9,7 +9,7 @@ import {readStagingMode} from '../pap2484-checklist-cutover-preflight.mjs';
 const flags={...noAuthority,sendable:false,providerMetadataQualified:false,transportAuthenticated:false};
 const repo='vmtct/pino-core',ciPath='.github/workflows/ci.yml',cdPath='.github/workflows/candidate-staging-deploy.yml';
 const stageWorker='pino-core-staging',stageDb='a1eb92f1-66b8-4f03-a01b-73dfec1480f4';
-const stageBuckets={MEDIA:'pino-media-staging',STAFF_DOCUMENTS:'pino-staff-documents-staging',MEMBER_MEDIA:'pino-member-media-staging'};
+const stageBuckets={MEDIA:'pino-media-staging',STAFF_DOCUMENTS:'pino-staff-documents-staging',LESSON_CONTENT:'pino-lesson-content-staging',MEMBER_MEDIA:'pino-member-media-staging'};
 const extraStage=['AFTERSCHOOL_PIN_BFF_SERVICE_KEY','PINER_AUTH_CORE_SERVICE_KEY','PINER_ZBS_AUTH_TEST_PHONE','PRIVATE_PORTFOLIO_READER_SERVICE_KEY','STAFF_CENTER_REGISTRATION_SIGNING_KEY'];
 const stageSecrets=['ZALO_APP_SECRET','ZALO_TOKEN_ENCRYPTION_KEY','SPEEDSMS_ACCESS_TOKEN','PARENT_PIN_PEPPER','STAFF_PIN_PEPPER','STAFF_PASSWORD_PEPPER','PINO_BOOTSTRAP_FOUNDER_EMAIL','PINO_BOOTSTRAP_FOUNDER_PASSWORD','STAFF_REGISTRATION_PII_KEY','PRACTICE_PUBLICATION_HMAC_KEY_V1','CENTER_NETWORK_AGENT_TOKEN'];
 const lessonQA={
