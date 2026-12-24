@@ -97,6 +97,23 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  const listRequest={method:"GET",path:"workforce/timekeeping/photo-evidence?workDate=2026-09-06&limit=1",resource:{centerId}};
  const readerForPhase=(phase:CameraEvidencePhase)=>phase==="CHECK_OUT"?outReader:inReader;
  const actualBo=(request:typeof photoRequest,principal=manager)=>executeBoAccessAsPrincipal(routeEnv,request,principal);
+ const founderRead=(request:typeof photoRequest)=>executeBoAccessAsPrincipal({...routeEnv,APP_ENV:"staging"},request,founder);
+ expect((await executeBoAccessAsPrincipal(routeEnv,photoRequest,founder)).status).toBe(403);
+ expect((await founderRead({...photoRequest,resource:{centerId:createCanonicalId<"center">()}})).status).toBe(403);
+ // Center lifecycle changes apply immediately, with no role reconciliation.
+ const newCenter=createCanonicalId<"center">();
+ await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,'future-photo-center','Future','UTC','active',?,?)").bind(newCenter,at,at).run();
+ const newList={...listRequest,resource:{centerId:newCenter}};
+ expect((await founderRead(newList)).status).toBe(200);
+ await db.prepare("UPDATE centers SET status='inactive' WHERE id=?").bind(newCenter).run();
+ expect((await founderRead(newList)).status).toBe(403);
+ // Both Centers were created after Founder bootstrap. No photo grant or staff link.
+ expect((await founderRead(photoRequest)).status).toBe(200);
+ expect((await founderRead(listRequest)).status).toBe(200);
+ expect((await founderRead({...listRequest,resource:{centerId:foreignCenter}})).status).toBe(200);
+ expect((await founderRead({...photoRequest,resource:{centerId:foreignCenter}})).status).toBe(403);
+ expect((await executeBoAccessAsPrincipal({...routeEnv,APP_ENV:"staging"},listRequest,manager)).status).toBe(403);
+ await expect(dispatchWorkforceTimekeepingTransport(routeEnv,createRequestContext("production"),access,founder,photoRequest)).rejects.toMatchObject({httpStatus:403});
  // Existing attendance authority is insufficient until the dedicated CENTER grant exists.
  expect((await actualBo(photoRequest)).status).toBe(403);
  expect((await actualBo(listRequest)).status).toBe(403);
@@ -110,6 +127,7 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  expect((await actualBo({...photoRequest,path:photoRequest.path+"?phase=UNKNOWN"})).status).toBe(400);
  await expect(dispatchWorkforceTimekeepingTransport(routeEnv,createRequestContext("production"),access,manager,photoRequest)).rejects.toMatchObject({httpStatus:403});
  const supportCtx={...ctx,actor:{actorType:"user" as const,actorId:manager.userId,subject:manager.externalSubject,support:{sessionId:createCanonicalId<"support_session">(),mode:"VIEW" as const,subjectUserId:manager.userId,subjectStaffMemberId:manager.staffMemberId}}};
+ await expect(dispatchWorkforceTimekeepingTransport(routeEnv,{...supportCtx,environment:"staging"},access,founder,photoRequest)).rejects.toMatchObject({httpStatus:403});
  await expect(dispatchWorkforceTimekeepingTransport(routeEnv,supportCtx,access,manager,photoRequest)).rejects.toMatchObject({httpStatus:403});
  expect(await dispatchBoTimekeepingPhotoCandidate(ctx,manager,photoRequest,readerForPhase)).toMatchObject({status:200,body:{data:{sessionId,photoEvidenceStatus:"BOUND"}}});
  for(const raw of ["phase=check_out","phase=CHECK_OUT&phase=CHECK_IN","key=x","phase=","phase=CHECK_OUT?phase=CHECK_IN"]){
@@ -191,6 +209,9 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  const bytesBase64=btoa(String.fromCharCode(...bytes));
  for(const suffix of ["","?phase=CHECK_OUT"]){
   const mediaResponse=await actualBo({...photoRequest,path:photoPath+"/media"+suffix});
+  const founderMedia=await founderRead({...photoRequest,path:photoPath+"/media"+suffix});
+  expect(founderMedia.status).toBe(200);
+  expect(founderMedia.body).toEqual(mediaResponse.body);
   expect(mediaResponse.status).toBe(200);
   expect(mediaResponse.body).toEqual({data:{sessionId,mimeType:"image/jpeg",byteSize:bytes.byteLength,bytesBase64}});
  }
