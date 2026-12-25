@@ -7,7 +7,7 @@ it("scopes both lifecycle events and never exposes evidence or hidden classes",a
   expect(sql).toContain("e.kind='CLOSED'");
   return {bind(...args:string[]){
    expect(args).toEqual(["ct","2026-12-25"]);
-   return {all:async()=>({results:["LPP","PH","AC","other"].map(classId=>({
+   return {all:()=>Promise.resolve({results:["LPP","PH","AC","other"].map(classId=>({
     classId,openedBy:"Teacher",openedAt:"17:51",closedAt:classId==="AC"?"20:00":null,
     closedBy:null,media:"private",reason:"private"
    }))})};
