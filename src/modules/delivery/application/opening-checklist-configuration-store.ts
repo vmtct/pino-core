@@ -26,7 +26,8 @@ function assignment(row:AssignmentRow|undefined,centerId:string,runningClassId:s
   return Object.freeze({centerId,runningClassId,version:row.version,itemIds:Object.freeze(ids as string[])});
 }
 export class OpeningChecklistConfigurationStore{
-  constructor(private readonly db:D1Database){}
+  constructor(private readonly db:D1Database,private readonly phase:"OPENING"|"CLOSING"="OPENING"){}
+  private assignmentStatement(sql:string){return this.db.prepare(this.phase==="CLOSING"?sql.replace("delivery_running_class_checklist_revisions","delivery_running_class_closing_revisions"):sql);}
   async readCatalog():Promise<readonly ChecklistItemRevision[]>{
     const result=await this.db.prepare(catalogSql).all<CatalogRow>();requireValue(result.success,"CHECKLIST_CATALOG_READ_FAILED");
     return Object.freeze(result.results.map(item));
@@ -35,7 +36,7 @@ export class OpeningChecklistConfigurationStore{
     requireValue(isCanonicalId(centerId)&&isCanonicalId(runningClassId),"INVALID_CLASS_SCOPE");
     const [c,a,rows]=await this.db.batch<ClassRow|AssignmentRow|CatalogRow>([
       this.db.prepare(classSql).bind(runningClassId,centerId),
-      this.db.prepare(assignmentSql).bind(runningClassId),
+      this.assignmentStatement(assignmentSql).bind(runningClassId),
       this.db.prepare(catalogSql)]);
     requireValue(c?.success&&a?.success&&rows?.success,"CHECKLIST_CONFIGURATION_READ_FAILED");
     requireValue(c.results.length===1&&a.results.length<=1,"CHECKLIST_CLASS_SCOPE_INVALID");
@@ -95,8 +96,8 @@ export class OpeningChecklistConfigurationStore{
     actor(attribution);const state=await this.readClassConfiguration(centerId,runningClassId);
     const next=replaceChecklistAssignment(state.assignment,expectedVersion,itemIds,state.catalog);
     const results=await this.db.batch<AssignmentRow>([...guards,
-      this.db.prepare("INSERT INTO delivery_running_class_checklist_revisions(running_class_id,center_id,version,item_ids_json,actor_user_id,changed_at) VALUES(?,?,?,?,?,?)").bind(next.runningClassId,next.centerId,next.version,JSON.stringify(next.itemIds),attribution.userId,attribution.changedAt),
-      this.db.prepare("SELECT running_class_id,center_id,version,item_ids_json FROM delivery_running_class_checklist_revisions WHERE running_class_id=? AND version=?").bind(runningClassId,next.version)]);
+      this.assignmentStatement("INSERT INTO delivery_running_class_checklist_revisions(running_class_id,center_id,version,item_ids_json,actor_user_id,changed_at) VALUES(?,?,?,?,?,?)").bind(next.runningClassId,next.centerId,next.version,JSON.stringify(next.itemIds),attribution.userId,attribution.changedAt),
+      this.assignmentStatement("SELECT running_class_id,center_id,version,item_ids_json FROM delivery_running_class_checklist_revisions WHERE running_class_id=? AND version=?").bind(runningClassId,next.version)]);
     const [write,read]=results.slice(guards.length);
     requireValue(results.every(r=>r.success)&&write?.success&&write.meta.changes===1&&read?.success&&read.results.length===1,"CHECKLIST_ASSIGNMENT_WRITE_UNCONFIRMED");
     const row=assignment(read.results[0],centerId,runningClassId);

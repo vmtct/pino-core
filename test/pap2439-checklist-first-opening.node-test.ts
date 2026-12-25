@@ -1,3 +1,4 @@
+import {ClassClosing} from "../src/modules/delivery/application/class-closing";
 /** PAP-2439 / PAP-761. Actual Core command/store over local SQLite and verified R2 adapter doubles. */
 import {test} from "node:test";
 import assert from "node:assert/strict";
@@ -752,4 +753,44 @@ void test("rollout bridge preserves legacy wire, pauses new checklist writes, re
    }
   }finally{f.sql.close();}
  }
+});
+
+void test("PAP-3015 isolated closing configuration, scoped private proof, rejection and immutable correction",async()=>{
+ const f=fixture();try{
+  f.sql.exec(readFileSync(new URL("../migrations/0247_delivery_class_closing.sql",import.meta.url),"utf8"));
+  const opened=await f.build().confirm(principal,await f.input([]));assert.ok(opened);
+  const config=new OpeningChecklistConfigurationStore(f.db,"CLOSING");
+  await f.configuration.saveItem(item(a,"CHECK_PHOTO"),0,f.actor);
+  await config.saveAssignment(center,klass,[a],0,f.actor);
+  assert.equal((await f.configuration.readRequirements(projected)).requirements.length,0);
+  const current=()=>config.readRequirements(projected),snapshot=await current();
+  const env={DB:f.db,MEMBER_MEDIA:f.bucket,MEMBER_MEDIA_BUCKET_IDENTITY:"private"} as unknown as Env;
+  const actor={userId:user,staffId:staff},manager={userId:id(90),staffId:coworker};
+  f.run("INSERT INTO access_users VALUES(?,?,'active')",manager.userId,coworker);
+  const openingReceiptId=opened.receipt.receiptId;
+  const svc=new ClassClosing(env,{centerId:center,openingReceiptId});
+  f.sql.exec("ALTER TABLE running_classes ADD COLUMN operational_name TEXT DEFAULT 'QA class'; ALTER TABLE workforce_shift_templates ADD COLUMN display_label TEXT DEFAULT 'QA shift'; ALTER TABLE workforce_staff_members ADD COLUMN display_label TEXT DEFAULT 'QA staff'; CREATE TABLE workforce_staff_registration_requests(id TEXT,approved_staff_member_id TEXT,approved_access_user_id TEXT,status TEXT,reviewed_at TEXT,reviewed_by_user_id TEXT,government_id_last4 TEXT,display_label TEXT); CREATE TABLE workforce_staff_registration_documents(registration_request_id TEXT,document_kind TEXT,side TEXT)");
+  const reads=new OpeningEvidenceReadService(f.db);
+  const page={centerId:center,offset:0,limit:10,phase:"CLOSING" as const};
+  assert.equal((await reads.list({...page,unclosed:"UNCLOSED"},coworker)).total,1);
+  assert.equal((await reads.list({...page,centerId:other},coworker)).total,0);
+  const submit=(expectedVersion:number,photo:unknown,who=actor)=>svc.submit(who,{expectedVersion,fingerprint:snapshot.fingerprint,answers:[{itemId:a,checked:true,photo}]},current,v=>v as OpeningPhotoUpload,async()=>{});
+  await assert.rejects(submit(0,undefined));
+  assert.equal((await submit(0,upload))?.status,"PENDING");
+  await assert.rejects(submit(0,upload));
+  assert.equal(await new ClassClosing(env,{centerId:other,openingReceiptId}).read(),null);
+  await assert.rejects(svc.review(actor,{expectedVersion:1,verdict:"APPROVED"}));
+  await svc.review(manager,{expectedVersion:1,verdict:"REJECTED",reason:"Ảnh chưa rõ"});
+  await assert.rejects(submit(2,upload));
+  await assert.rejects(submit(2,upload,manager));
+  await submit(2,{...upload,bytes:Uint8Array.from([...upload.bytes,2])});
+  const approved=await svc.review(manager,{expectedVersion:3,verdict:"APPROVED"});
+  assert.equal((await reads.list({...page,status:"APPROVED"},coworker)).rows[0]?.closing?.status,"APPROVED");
+  assert.equal((await reads.list({...page,status:"PENDING"},coworker)).total,0);
+  assert.equal((await reads.list({...page,phase:"BOTH",status:"PENDING"},coworker)).total,1);
+  assert.equal(approved?.history.length,4);assert.equal(approved?.status,"APPROVED");
+  assert.equal(JSON.stringify(approved).includes("objectKey"),false);
+  assert.throws(()=>f.sql.exec("DELETE FROM delivery_class_closing_events"));
+  assert.deepEqual(f.counts(),[1,1,1,0]);
+ }finally{f.sql.close()}
 });
