@@ -75,14 +75,14 @@ garden('pinoria/garden/templates/{worldId}',['worldId!'],'worldId, revision, sta
 // ClassClosingPanel, lib/bo-opening-evidence-api, ClosingEvidence, checklist-configuration-facade.
 // Single occurrence / assignment operations only. Private photos require the same authenticated scope.
 const staffScope=['centerId!','runningClassId!','localDate!'];
-const staffClass=bind('workforce','class-opening-transport','bb7f0449783bbceae000a7535938866c3af658ea','TOS active staff, Center and assigned occurrence');
+const staffClass=bind('workforce','class-opening-transport','0a4325236ba120b7978f120e7471b92542490cff','TOS active staff, Center and occurrence; opening requires assignment');
 staffClass('class-opening',staffScope,'Opening, checklist, history','delivery.class_opening.view_self');
 staffClass('class-opening',[...staffScope,'photo OR fingerprint + answers'],'Opening snapshot','delivery.class_opening.confirm_self','POST');
 staffClass('class-opening/append',[...staffScope,'openingReceiptId!','expectedVersion!','requestKey!','photo(s) or itemPhotos','note'],'Opening snapshot','delivery.class_opening.append_self','POST');
 staffClass('class-opening/photo',[...staffScope,'openingReceiptId!','assetId!'],'Private photo MIME + base64','delivery.class_opening.view_self');
-staffClass('class-closing',staffScope,'Opening ID + requirements or closing proof','delivery.class_closing.view_self + assigned staff');
-staffClass('class-closing/photo',[...staffScope,'assetId!'],'Private closing photo MIME + base64','delivery.class_closing.view_self + assigned staff');
-staffClass('class-closing',[...staffScope,'openingReceiptId!','expectedVersion!','fingerprint on initial','answers!'],'Confirmed closing or correction','delivery.class_closing.confirm_self + assigned staff; corrections by closer','POST');
+staffClass('class-closing',staffScope,'Center confirm_self for opening ID + requirements or scoped closing proof','delivery.class_closing.view_self + assigned staff or original closer');
+staffClass('class-closing/photo',[...staffScope,'assetId!'],'Private closing photo MIME + base64','delivery.class_closing.view_self + assigned staff or original closer');
+staffClass('class-closing',[...staffScope,'openingReceiptId!','expectedVersion!','fingerprint on initial','answers!'],'Confirmed closing or correction','delivery.class_closing.confirm_self + active Center staff; corrections by closer','POST');
 const ev=bind('bo','opening-evidence-transport','ae0718c74ba617c2f093a6e3a89171f39283b36c','delivery.opening_evidence.view in Center');
 ev('opening-evidence',['centerId!',...page,'status','subjectType','search','startDate','endDate','phase','unclosed'],'Scoped rows + total','delivery.opening_evidence.view; phase additionally requires delivery.class_closing.view');
 for(const close of [false,true]){

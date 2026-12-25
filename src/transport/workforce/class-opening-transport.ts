@@ -49,7 +49,7 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
   const resolve=()=>new OccurrenceResolver(env.DB).resolve({runningClassId,localDate,asOfEffectiveInstant:new Date().toISOString()});
   const bucket=env.MEMBER_MEDIA??null,identity=env.MEMBER_MEDIA_BUCKET_IDENTITY??null;
   const store=new ClassFirstOpeningStore(env.DB,bucket,identity),events=new OpeningEvidenceEventStore(env.DB,bucket,identity);
-  const authorize=async(actor:AccessPrincipal,permission:string)=>{
+  const authorizeCenter=async(actor:AccessPrincipal,permission:string)=>{
     const current=await access.validatePrincipal(actor),staffId=current.staffMemberId;
     if(!staffId||staffId!==actor.staffMemberId)deny();
     const proof=await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(staffId);
@@ -60,6 +60,10 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
     await access.authorize(current,permission,resource);
     const occurrence=await resolve();
     if(occurrence.centerId!==centerId||occurrence.runningClassId!==runningClassId||occurrence.localDate!==localDate)deny();
+    return {staffId,occurrence};
+  };
+  const authorize=async(actor:AccessPrincipal,permission:string)=>{
+    const {staffId,occurrence}=await authorizeCenter(actor,permission);
     const at=new Date().toISOString();
     if(!await store.canPersistAdmitted(occurrence,staffId,at)){
       // Only after actor, surface, Center, permission and exact occurrence checks.
@@ -76,22 +80,41 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
   const mediaPolicy=new ClassChecklistMediaPolicy(env.DB),configuration=new OpeningChecklistConfigurationStore(env.DB),mode=checklistRuntimeMode(env);
   if(closing){
     if(mode!=="CHECKLIST_V1")deny();
-    const permission=method==="GET"?"delivery.class_closing.view_self":"delivery.class_closing.confirm_self";
-    const admitted=await readScope(principal,permission);
-    const openingReceiptId=admitted.opening?.receipt.receiptId;
-    if(!openingReceiptId)conflict();
+    const confirmClose="delivery.class_closing.confirm_self",viewClose="delivery.class_closing.view_self";
+    const scopeForClosing=async()=>{
+      let permission=confirmClose;
+      const actor=await authorizeCenter(principal,confirmClose).catch(async error=>{
+        if(method!=="GET"||!(error instanceof DomainError&&error.httpStatus===403))throw error;
+        permission=viewClose;
+        return authorizeCenter(principal,viewClose);
+      });
+      const id=await store.openingForClosing(actor.occurrence,actor.staffId,new Date().toISOString());
+      if(!id)deny();
+      return {...actor,id,permission};
+    };
+    const admitted=await scopeForClosing(),openingReceiptId=admitted.id;
     const service=new ClassClosing(env,{centerId,openingReceiptId});
     const check=async()=>{
-      const next=await readScope(principal,permission);
-      if(next.staffId!==admitted.staffId||next.opening?.receipt.receiptId!==openingReceiptId)deny();
+      const next=await scopeForClosing();
+      if(next.staffId!==admitted.staffId||next.id!==openingReceiptId||next.permission!==admitted.permission)deny();
+    };
+    const checkProof=async(closedBy:string|null)=>{
+      const reader=await authorizeCenter(principal,viewClose);
+      if(reader.staffId!==admitted.staffId)deny();
+      if(closedBy!==reader.staffId&&!await store.canPersistAdmitted(reader.occurrence,reader.staffId,new Date().toISOString()))deny();
     };
     const requirements=()=>new OpeningChecklistConfigurationStore(env.DB,"CLOSING").readRequirements(admitted.occurrence);
     if(path==="class-closing/photo"){
+      const saved=await service.presentation();
+      if(!saved)deny();
+      await checkProof(saved.closedBy);
       const data=await service.photo(key(input.assetId));await check();return {data};
     }
     if(method==="GET"){
       const saved=await service.presentation();
-      const receipt=saved?{...saved,canCorrect:saved.status==="REJECTED"&&saved.closedBy===admitted.staffId}:null;
+      if(saved)await checkProof(saved.closedBy);
+      else if(admitted.permission!==confirmClose)deny();
+      const receipt=saved?{...saved,canCorrect:admitted.permission===confirmClose&&saved.status==="REJECTED"&&saved.closedBy===admitted.staffId}:null;
       const data={openingReceiptId,receipt,requirements:receipt?null:await requirements()};
       await check();return {data};
     }

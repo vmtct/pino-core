@@ -755,7 +755,7 @@ void test("rollout bridge preserves legacy wire, pauses new checklist writes, re
  }
 });
 
-void test("PAP-3015 isolated closing configuration, scoped private proof, rejection and immutable correction",async()=>{
+for(const assigned of [true,false])void test("PAP-3015 isolated closing configuration, scoped private proof, rejection and immutable correction; assigned="+assigned,async()=>{
  const f=fixture();try{
   f.sql.exec(readFileSync(new URL("../migrations/0247_delivery_class_closing.sql",import.meta.url),"utf8"));
   const opened=await f.build().confirm(principal,await f.input([]));assert.ok(opened);
@@ -765,7 +765,16 @@ void test("PAP-3015 isolated closing configuration, scoped private proof, reject
   assert.equal((await f.configuration.readRequirements(projected)).requirements.length,0);
   const current=()=>config.readRequirements(projected),snapshot=await current();
   const env={DB:f.db,MEMBER_MEDIA:f.bucket,MEMBER_MEDIA_BUCKET_IDENTITY:"private"} as unknown as Env;
-  const actor={userId:user,staffId:staff},manager={userId:id(90),staffId:coworker};
+  const actor=assigned?{userId:user,staffId:staff}:{userId:id(92),staffId:id<"staff_member">(91)},manager={userId:id(90),staffId:coworker};
+  if(!assigned){
+    f.run("INSERT INTO workforce_staff_members VALUES(?,'active')",actor.staffId);
+    f.run("INSERT INTO access_users VALUES(?,?,'active')",actor.userId,actor.staffId);
+    assert.equal(await f.store.readAdmitted(projected,actor.staffId,at),null);
+    assert.equal(await f.store.canPersistAdmitted(projected,actor.staffId,at),false);
+  }
+  assert.equal(await f.store.openingForClosing(projected,actor.staffId,at),opened.receipt.receiptId);
+  assert.equal(await f.store.openingForClosing({...projected,centerId:other},actor.staffId,at),null);
+  assert.equal(await f.store.openingForClosing(projected,actor.staffId,"2026-12-01T00:40:00.000Z"),null);
   f.run("INSERT INTO access_users VALUES(?,?,'active')",manager.userId,coworker);
   const openingReceiptId=opened.receipt.receiptId;
   const svc=new ClassClosing(env,{centerId:center,openingReceiptId});
