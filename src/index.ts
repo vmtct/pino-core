@@ -13,6 +13,7 @@ import { dispatchFounderTvHealthRead } from "./transport/founder/founder-tv-heal
 import { asPublicAnonymousRequestContext, createRequestContext } from "./app/request-context";
 import { StaffRegistrationService, type StaffRegistrationIntakeState, type StaffRegistrationSubmissionInput } from "./app/staff-registration-service";
 import { readStaffCenterRegistrationPublicLink, type StaffCenterRegistrationPublicRead } from "./app/staff-registration-center-public-read";
+import { shiftAdmissionVersion } from "./transport/workforce/shift-admission-version";
 import {executeWorkforceRequest,executeWorkforcePasswordRequest,executeWorkforceSupportRequest, type WorkforceRequest, type WorkforceResponse, type WorkforceTransportContext } from "./transport/workforce/workforce-transport";
 import {executeWorkforcePlanningRequest,executeWorkforcePlanningPasswordRequest, type WorkforcePlanningRequest, type WorkforcePlanningResponse } from "./transport/workforce/workforce-planning-transport";
 import {executeBoAccessRequest,executeBoAccessPasswordSession, type BoAccessRequest, type BoAccessResponse } from "./transport/bo/bo-transport";
@@ -203,6 +204,10 @@ function assertExpectedCoreVersion(env: Env, transport: WorkforceTransportContex
 }
 
 export class WorkforceControlPlane extends GreenfieldGuardedEntrypoint {
+  async shiftAdmissionVersion() {
+    const metadata = (this.env as Env & { CF_VERSION_METADATA?: WorkerVersionMetadata }).CF_VERSION_METADATA;
+    return shiftAdmissionVersion(this.env.APP_ENV, metadata?.id);
+  }
   async execute(request: WorkforceRequest, identity: VerifiedAccessIdentity, transport: WorkforceTransportContext = {}): Promise<WorkforceResponse> { assertExpectedCoreVersion(this.env, transport); return executeWorkforceRequest(this.env, request, identity, transport); }
   async executeWithStaffPassword(request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{assertExpectedCoreVersion(this.env,transport);return executeWorkforcePasswordRequest(this.env,request,token,transport);}
   async executeWithSupportSession(request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{assertExpectedCoreVersion(this.env,transport);return executeWorkforceSupportRequest(this.env,request,token,transport);}
