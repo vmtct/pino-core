@@ -9,6 +9,7 @@ import {pathToFileURL} from "node:url";
 import {readStagingMode,assertChecklistTeamCutoverMetadata} from "./pap2484-checklist-cutover-preflight.mjs";
 const account="952c3c8a236f8e4cbcf6ee10b86ad70c";
 const coreWorker="pino-core-staging",teamWorker="pino-team-os-staging";
+const founderWorker="pino-founder-ho-staging";
 const stagingDb="a1eb92f1-66b8-4f03-a01b-73dfec1480f4";
 const modeKey="CLASS_OPENING_CHECKLIST_MODE",uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const sha=/^[0-9a-f]{40}$/,run=/^[1-9][0-9]*$/;
@@ -42,7 +43,7 @@ function teamActive(evidence,versionId){
   expectedFrom(evidence,"team-cd-guarded staging",versionId);
   text(b,"APP_ENV","staging");text(b,"BO_UI_ONLY","enabled");text(b,"CHECKLIST_M3_RUNTIME","enabled");text(b,"CHECKLIST_M1_REVIEW","disabled");
   assert.ok(b.get("CHECKLIST_M3_CORE_VERSION_ID")?.type==="plain_text"&&uuid.test(b.get("CHECKLIST_M3_CORE_VERSION_ID").text),"Missing native Team supplier pin");
-  for(const [name,entrypoint] of [["PINO_HO_CHECKLIST_CORE","HoChecklistControlPlane"],["PINO_BO_CORE","BoAccessControlPlane"],["PINO_TOS_LEARNING_CORE","TosLearningControlPlane"]]){
+  for(const [name,entrypoint] of [["PINO_BO_CORE","BoAccessControlPlane"],["PINO_TOS_LEARNING_CORE","TosLearningControlPlane"]]){
     const x=b.get(name);assert.ok(x?.type==="service"&&x.service===coreWorker&&x.entrypoint===entrypoint,"Invalid Team private supplier "+name);
   }
   assertTeamStaffRecoveryMail(b);
@@ -51,7 +52,7 @@ function teamActive(evidence,versionId){
     if(x.type==="service")assert.equal(x.service,coreWorker,"Foreign Team service");
   }
 }
-export function assertChecklistCdPre({config,previousVersionId,coreEvidence,teamEvidence}){
+export function assertChecklistCdPre({config,previousVersionId,coreEvidence,teamEvidence,founderEvidence}){
   const target=readStagingMode(config),explicit=Object.hasOwn(config.env.staging.vars,modeKey);
   const prior=coreMode(coreEvidence,previousVersionId);
   // keep_vars:true: omission cannot roll back a persisted remote mode.
@@ -62,6 +63,16 @@ export function assertChecklistCdPre({config,previousVersionId,coreEvidence,team
   }
   if(target==="CHECKLIST_V1"){
     const tv=activeVersion(teamEvidence);teamActive(teamEvidence,tv);
+    const teamBindings=serving(teamEvidence,tv).bindings;
+    if(teamBindings.has("PINO_HO_CHECKLIST_CORE")){
+      const ho=teamBindings.get("PINO_HO_CHECKLIST_CORE");
+      assert.ok(ho.type==="service"&&ho.service===coreWorker&&ho.entrypoint==="HoChecklistControlPlane","Invalid legacy HO supplier");
+    }else{
+      const {bindings}=serving(founderEvidence,activeVersion(founderEvidence));
+      text(bindings,"APP_ENV","staging");
+      const ho=bindings.get("PINO_HO_CHECKLIST_CORE");
+      assert.ok(ho?.type==="service"&&ho.service===coreWorker&&ho.entrypoint==="HoChecklistControlPlane","Invalid Founder HO supplier");
+    }
     if(prior.mode==="BRIDGE"){
       // The initial transition must consume the actual still-serving BRIDGE
       // supplier pin. Later Core source releases retain native service bindings;
@@ -82,7 +93,7 @@ export function assertChecklistCdPost({config,coreEvidence,versionId,sourceSha,r
   return Object.freeze({stage:"post",mode:target,versionId,authorization:"NOT_EVALUATED"});
 }
 async function fetchEvidence(worker,versionId,token){
-  assert.ok([coreWorker,teamWorker].includes(worker),"Unknown Staging Worker");
+  assert.ok([coreWorker,teamWorker,founderWorker].includes(worker),"Unknown Staging Worker");
   const base="https://api.cloudflare.com/client/v4/accounts/"+account+"/workers/scripts/"+worker;
   const get=async path=>{
     const r=await fetch(base+path,{method:"GET",headers:{authorization:"Bearer "+token},redirect:"error",signal:AbortSignal.timeout(20000)});
@@ -104,7 +115,8 @@ async function main(){
   const config=JSON.parse(readFileSync(new URL("../wrangler.jsonc",import.meta.url),"utf8"));
   const coreEvidence=await fetchEvidence(coreWorker,versionId,token);
   const result=phase==="pre"?assertChecklistCdPre({config,previousVersionId:versionId,coreEvidence,
-    ...(readStagingMode(config)==="CHECKLIST_V1"?{teamEvidence:await fetchEvidence(teamWorker,undefined,token)}:{})}):
+    ...(readStagingMode(config)==="CHECKLIST_V1"?{teamEvidence:await fetchEvidence(teamWorker,undefined,token),
+      founderEvidence:await fetchEvidence(founderWorker,undefined,token)}:{})}):
     assertChecklistCdPost({config,coreEvidence,versionId,sourceSha:process.env.CORE_SHA,runId:process.env.GITHUB_RUN_ID});
   console.log("CHECKLIST_CD_MODE_FENCE",JSON.stringify(result));
 }

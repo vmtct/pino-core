@@ -42,7 +42,7 @@ type ItemRow = { id: ItemId; slot: PinoriaSelfLoadoutSlot; revision: number; dis
 export type GiftJobReceipt = Readonly<{ visitId: VisitId; state: State; itemId: ItemId|null; failureCode: Failure|null }>;
 const HASH = /^[0-9a-f]{64}$/;
 const reason = "PAP-2768 Student House free Gift";
-const candidatesSql = "(SELECT json_group_array(json_object('itemId',item_id,'revision',revision,'slot',slot,'sha',asset_sha256)) FROM (WITH gift_seed(seed) AS (VALUES (?)) SELECT * FROM pinoria_student_house_gift_candidates WHERE self_id=? ORDER BY "+giftOrder("item_id", "(SELECT seed FROM gift_seed)")+" LIMIT 3))";
+const candidatesSql = "(SELECT json_group_array(json_object('itemId',item_id,'revision',revision,'slot',slot,'sha',asset_sha256)) FROM (WITH gift_seed(seed) AS (VALUES (?)) SELECT * FROM pinoria_student_house_gift_candidates WHERE self_id=? AND item_id IN (SELECT item_id FROM pinoria_gift_eligible_items WHERE visit_id=(SELECT seed FROM gift_seed)) ORDER BY "+giftOrder("item_id", "(SELECT seed FROM gift_seed)")+" LIMIT 3))";
 function bad(message:string):never { throw new DomainError({code:ErrorCode.InvalidInput,category:"validation",httpStatus:400,message}); }
 function denied():never { throw new DomainError({code:ErrorCode.AccessPermissionDenied,category:"forbidden",httpStatus:403,message:"Student House Gift authority denied"}); }
 function conflict(message:string):never { throw new DomainError({code:ErrorCode.Conflict,category:"conflict",httpStatus:409,message}); }
@@ -77,6 +77,10 @@ function isConflict(e:unknown){return /PINORIA_GIFT_|PINORIA_SELF_|UNIQUE constr
 
 export class StudentHouseGiftStore {
  constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
+ private async subjectType(id:VisitId){
+  const staff=await this.db.prepare("SELECT 1 FROM workforce_timekeeping_sessions WHERE id=?").bind(id).first();
+  return staff?"timekeeping_session":"student_visit";
+ }
  private job(visitId:VisitId){return this.db.prepare("SELECT * FROM pinoria_student_house_gift_jobs WHERE visit_id=?").bind(visitId).first<Job>();}
  private async authorized(s:Scope,actorId:ActorId,staffId:StaffId){
   const proof=await this.db.prepare("SELECT 1 ok FROM pinoria_student_house_gift_subjects s JOIN pinoria_student_house_gift_authority a ON a.center_id=s.center_id WHERE s.visit_id=? AND s.center_id=? AND s.self_id=? AND s.visit_version=? AND a.actor_user_id=? AND a.staff_member_id=? AND (SELECT count(*) FROM pinoria_student_house_gift_subjects x WHERE x.visit_id=s.visit_id)=1").bind(s.visitId,s.centerId,s.selfId,s.visitVersion,actorId,staffId).first();
@@ -114,7 +118,7 @@ export class StudentHouseGiftStore {
  }
  async checkPending(visitId:VisitId):Promise<"READY"|Failure|"TERMINAL">{
   const j=await this.job(visitId); if(!j||j.state!=="PENDING")return "TERMINAL";
-  const v=await this.db.prepare("SELECT checked_out_at,center_id,version FROM student_visits WHERE id=?").bind(visitId).first<{checked_out_at:string|null;center_id:CenterId;version:number}>();
+  const v=await this.db.prepare("SELECT checked_out_at,center_id,version FROM student_visits WHERE id=? UNION ALL SELECT check_out_at,center_id,1 FROM workforce_timekeeping_sessions WHERE id=?").bind(visitId,visitId).first<{checked_out_at:string|null;center_id:CenterId;version:number}>();
   if(!v||v.checked_out_at!==null)return "CLOSED";
   if(v.center_id!==j.center_id||v.version!==j.visit_version)return "STALE";
   const subject=await this.db.prepare("SELECT self_id FROM pinoria_student_house_gift_subjects WHERE visit_id=? AND center_id=? AND (SELECT count(*) FROM pinoria_student_house_gift_subjects WHERE visit_id=?)=1").bind(visitId,j.center_id,visitId).first<{self_id:SelfId}>();
@@ -144,7 +148,7 @@ export class StudentHouseGiftStore {
   const grant=await commandReplayEvidence({method:"POST",path:"pinoria/internal/student-house/gift/grant",idempotencyKey:"PAP2768-GRANT:"+input.visitId,body});
   const wearing=await commandReplayEvidence({method:"POST",path:"pinoria/internal/student-house/gift/wearing",idempotencyKey:"PAP2768-WEARING:"+input.visitId,body});
   const at=this.clock().toISOString(),state=input.action==="SELECT"?"PENDING":"SKIPPED";
-  const audit=createAuditEvent(context,input.action==="SELECT"?"PINORIA_STUDENT_HOUSE_GIFT_ACCEPTED":"PINORIA_STUDENT_HOUSE_GIFT_SKIPPED","student_visit",input.visitId,{centerId:input.centerId,selfId:input.selfId,itemId:item?.itemId??null,requestFingerprint:ev.requestFingerprint},{type:"user",id:actorId},at);
+  const audit=createAuditEvent(context,input.action==="SELECT"?"PINORIA_STUDENT_HOUSE_GIFT_ACCEPTED":"PINORIA_STUDENT_HOUSE_GIFT_SKIPPED",await this.subjectType(input.visitId),input.visitId,{centerId:input.centerId,selfId:input.selfId,itemId:item?.itemId??null,requestFingerprint:ev.requestFingerprint},{type:"user",id:actorId},at);
   const insert=this.db.prepare("INSERT INTO pinoria_student_house_gift_jobs(visit_id,center_id,self_id,actor_user_id,staff_member_id,visit_version,policy_ref,command_key_hash,request_fingerprint,grant_key_hash,wearing_key_hash,candidate_manifest,offer_manifest,action,item_id,item_revision,state,request_id,accepted_at,settled_at,admission_audit_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
    .bind(input.visitId,input.centerId,input.selfId,actorId,staffId,input.visitVersion,input.policyRef,ev.idempotencyKeyHash,ev.requestFingerprint,grant.idempotencyKeyHash,wearing.idempotencyKeyHash,offers.candidates,offers.rendered,input.action,item?.itemId??null,item?.revision??null,state,context.requestId,at,state==="SKIPPED"?at:null,audit.id);
   try{await this.db.batch([...(policyGuard?[policyGuard]:[]),new AuditRepository(this.db).prepareAppend(audit),insert]);}
@@ -196,7 +200,7 @@ export class StudentHouseGiftStore {
  async fail(context:RequestContext,visitId:VisitId,failure:Failure):Promise<GiftJobReceipt>{
   local(context);if(!isCanonicalId(visitId)||!["CLOSED","STALE","AUTHORITY_LOST","MEDIA_UNAVAILABLE","NOT_READY"].includes(failure))bad("Invalid Gift failure");
   const j=await this.job(visitId);if(!j)conflict("Gift job absent");if(j.state!=="PENDING")return receipt(j);
-  const at=this.clock().toISOString(),audit=createAuditEvent({environment:context.environment,requestId:j.request_id},"PINORIA_STUDENT_HOUSE_GIFT_FAILED","student_visit",j.visit_id,{centerId:j.center_id,selfId:j.self_id,failureCode:failure},{type:"system",id:null},at);
+  const at=this.clock().toISOString(),audit=createAuditEvent({environment:context.environment,requestId:j.request_id},"PINORIA_STUDENT_HOUSE_GIFT_FAILED",await this.subjectType(j.visit_id),j.visit_id,{centerId:j.center_id,selfId:j.self_id,failureCode:failure},{type:"system",id:null},at);
   const terminal=this.db.prepare("UPDATE pinoria_student_house_gift_jobs SET state='FAILED',settled_at=?,settlement_audit_id=?,failure_code=? WHERE visit_id=? AND state='PENDING'").bind(at,audit.id,failure,visitId);
   // Guard before audit avoids orphan failure receipts during simultaneous settle.
   const guard=this.db.prepare("SELECT CASE WHEN EXISTS(SELECT 1 FROM pinoria_student_house_gift_jobs WHERE visit_id=? AND state='PENDING') THEN 1 ELSE abs(-9223372036854775808) END").bind(visitId);

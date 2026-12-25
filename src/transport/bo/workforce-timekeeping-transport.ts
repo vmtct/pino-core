@@ -32,13 +32,19 @@ export async function dispatchWorkforceTimekeepingTransport(
   if (evidencePath === "workforce/timekeeping/photo-evidence" ||
       /^workforce\/timekeeping\/[0-9a-f-]{36}\/photo\/[0-9a-f-]{36}\/(status|media)$/.test(evidencePath)) {
     if ((context.environment !== "staging" && context.environment !== "development") ||
-        principal.externalProvider !== "local_password" || !principal.staffMemberId ||
+        principal.externalProvider !== "local_password" ||
         (context.actor?.actorType === "user" && context.actor.support)) {
       throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Photo evidence access denied",category:"forbidden",httpStatus:403});
     }
     const authorizeCenter = async (p: AccessPrincipal, centerId: CanonicalId<"center">) => {
       await access.authorizeSurface(p,"BO",{centerId});
       await access.authorize(p,"staff.timekeeping.view",{centerId});
+      // PAP-3008: only the protected GLOBAL Founder has implicit photo review
+      // authority at an active Center. Revalidate it on every sensitive read.
+      if (context.environment === "staging" && await access.hasFounderCenterAuthority(p, centerId)) return;
+      if (!p.staffMemberId) {
+        throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Photo evidence access denied",category:"forbidden",httpStatus:403});
+      }
       await access.authorize(p,"staff.timekeeping.photo.view",{centerId});
     };
     if (evidencePath === "workforce/timekeeping/photo-evidence") {

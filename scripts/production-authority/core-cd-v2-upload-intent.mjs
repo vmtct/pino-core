@@ -9,7 +9,7 @@ import {readStagingMode} from '../pap2484-checklist-cutover-preflight.mjs';
 const flags={...noAuthority,sendable:false,providerMetadataQualified:false,transportAuthenticated:false};
 const repo='vmtct/pino-core',ciPath='.github/workflows/ci.yml',cdPath='.github/workflows/candidate-staging-deploy.yml';
 const stageWorker='pino-core-staging',stageDb='a1eb92f1-66b8-4f03-a01b-73dfec1480f4';
-const stageBuckets={MEDIA:'pino-media-staging',STAFF_DOCUMENTS:'pino-staff-documents-staging',MEMBER_MEDIA:'pino-member-media-staging'};
+const stageBuckets={MEDIA:'pino-media-staging',STAFF_DOCUMENTS:'pino-staff-documents-staging',LESSON_CONTENT:'pino-lesson-content-staging',MEMBER_MEDIA:'pino-member-media-staging'};
 const extraStage=['AFTERSCHOOL_PIN_BFF_SERVICE_KEY','PINER_AUTH_CORE_SERVICE_KEY','PINER_ZBS_AUTH_TEST_PHONE','PRIVATE_PORTFOLIO_READER_SERVICE_KEY','STAFF_CENTER_REGISTRATION_SIGNING_KEY'];
 const stageSecrets=['ZALO_APP_SECRET','ZALO_TOKEN_ENCRYPTION_KEY','SPEEDSMS_ACCESS_TOKEN','PARENT_PIN_PEPPER','STAFF_PIN_PEPPER','STAFF_PASSWORD_PEPPER','PINO_BOOTSTRAP_FOUNDER_EMAIL','PINO_BOOTSTRAP_FOUNDER_PASSWORD','STAFF_REGISTRATION_PII_KEY','PRACTICE_PUBLICATION_HMAC_KEY_V1','CENTER_NETWORK_AGENT_TOKEN'];
 const lessonQA={
@@ -72,7 +72,7 @@ function targetMetadata({environment,configBytes,target,observation,now}){
  const crons=stage?s.triggers?.crons:[];check(Array.isArray(crons)&&Array.isArray(o.cronSchedules)&&same(sorted(o.cronSchedules),sorted(crons))&&crons.length===(stage?1:0),'UPLOAD_SCHEDULE_DRIFT');
  const db=stage?stageDb:BASELINE.d1.id,buckets=stage?stageBuckets:BASELINE.r2;
  check(Array.isArray(s.d1_databases)&&s.d1_databases.length===1&&s.d1_databases[0].binding==='DB'&&s.d1_databases[0].database_id===db,'UPLOAD_D1_DRIFT');
- check(Array.isArray(s.r2_buckets)&&s.r2_buckets.length===3&&unique(s.r2_buckets.map(x=>x.binding))&&s.r2_buckets.every(x=>buckets[x.binding]===x.bucket_name&&Object.hasOwn(buckets,x.binding)),'UPLOAD_R2_DRIFT');
+ check(Array.isArray(s.r2_buckets)&&s.r2_buckets.length===Object.keys(buckets).length&&unique(s.r2_buckets.map(x=>x.binding))&&s.r2_buckets.every(x=>buckets[x.binding]===x.bucket_name&&Object.hasOwn(buckets,x.binding)),'UPLOAD_R2_DRIFT');
  check(same(s.version_metadata,{binding:'CF_VERSION_METADATA'}),'UPLOAD_VERSION_METADATA');
  // PAP-2484 / PAP-2702: admit only the canonical optional Staging mode.
  // Initial mode transitions remain subject to their own native CD guard.
@@ -91,7 +91,7 @@ function targetMetadata({environment,configBytes,target,observation,now}){
  const inherited=[...ss,...(stage?extraStage:[])].map(name=>({name,type:'secret_text'}));
  if(!stage)inherited.push({name:'ZALO_APP_ID',type:'plain_text'});
  const expected=ordered([...direct,...inherited]);
- check(unique(expected.map(x=>x.name))&&expected.length===(stage?(hasChecklistMode?42:41):19),'UPLOAD_BINDING_CONTRACT');
+ check(unique(expected.map(x=>x.name))&&expected.length===(stage?(hasChecklistMode?43:42):19),'UPLOAD_BINDING_CONTRACT');
  for(const rows of [o.versionBindings,o.settingsBindings]){
   check(Array.isArray(rows)&&rows.length===expected.length&&same(ordered(rows),expected),'UPLOAD_EFFECTIVE_BINDING_DRIFT');
  }

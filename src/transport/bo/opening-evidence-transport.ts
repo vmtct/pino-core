@@ -1,3 +1,5 @@
+import {ClassClosing} from "../../modules/delivery/application/class-closing";
+import {checklistRuntimeMode} from "../../modules/delivery/application/checklist-runtime-mode";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {WorkforceStaffMemberAccessProofProvider} from "../../modules/workforce/application/staff-member-access-proof-provider";
@@ -25,12 +27,13 @@ export async function dispatchBoOpeningEvidence(env:Env,access:AccessService,pri
  const method=req.method.toUpperCase();
  const list=parts.length===1&&method==="GET", detail=parts.length===3&&method==="GET",
    photo=parts.length===5&&parts[3]==="photo"&&method==="GET", decide=parts.length===4&&parts[3]==="review"&&method==="POST";
- if(!list&&!detail&&!photo&&!decide)missing();
+ const isClosing=parts[1]==="CLASS"&&parts[3]==="closing";
+ if(!isClosing&&!list&&!detail&&!photo&&!decide)missing();
  const centerId=parseCanonicalId<"center">(id(req.resource?.centerId));
  const input=url.searchParams;
- const allowed=list?["offset","limit","status","subjectType","search","startDate","endDate"]:[];
+ const allowed=list?["phase","unclosed","offset","limit","status","subjectType","search","startDate","endDate"]:[];
  for(const k of input.keys())if(!allowed.includes(k)||input.getAll(k).length!==1)bad();
- if(!decide&&req.body!==undefined)bad();
+ if(!(isClosing&&method==="POST")&&!decide&&req.body!==undefined)bad();
  const authorize=async(permission:string)=>{
    const current=await access.validatePrincipal(principal);
    await access.authorizeSurface(current,"BO",{centerId});
@@ -49,6 +52,31 @@ export async function dispatchBoOpeningEvidence(env:Env,access:AccessService,pri
    return {staffId:current.staffMemberId,userId:current.userId};
  };
  await authorize(view);
+ if(parts[1]==="CLASS"&&parts[3]==="closing"){
+   if(checklistRuntimeMode(env)!=="CHECKLIST_V1")deny();
+   const scope={centerId,openingReceiptId:id(parts[2])};
+   const closing=new ClassClosing(env,scope);
+   await authorize("delivery.class_closing.view");
+   if(parts.length===4&&method==="GET"){
+     const data=await closing.presentation();
+     let canReview=false;
+     if(data?.status==="PENDING"){
+       try{const actor=await reviewer();await authorize("delivery.class_closing.review");canReview=actor.staffId!==data.closedBy}
+       catch(e){if(!(e instanceof DomainError&&e.httpStatus===403))throw e}
+     }
+     await authorize("delivery.class_closing.view");return ok(data?{...data,canReview}:null);
+   }
+   if(parts.length===6&&parts[4]==="photo"&&method==="GET"){
+     const data=await closing.photo(id(parts[5]));await authorize("delivery.class_closing.view");return ok(data);
+   }
+   if(parts.length===5&&parts[4]==="review"&&method==="POST"){
+     const actor=await reviewer();
+     await authorize("delivery.class_closing.review");
+     if(!req.body||typeof req.body!=="object"||Array.isArray(req.body))bad();
+     return ok(await closing.review(actor,req.body as Record<string,unknown>));
+   }
+   missing();
+ }
  const reads=new OpeningEvidenceReadService(env.DB);
  const bucket=env.MEMBER_MEDIA??null,identity=env.MEMBER_MEDIA_BUCKET_IDENTITY??null;
  const events=new OpeningEvidenceEventStore(env.DB,bucket,identity);
@@ -64,7 +92,11 @@ export async function dispatchBoOpeningEvidence(env:Env,access:AccessService,pri
      if(start)validateIsoDate(start,"startDate");if(end)validateIsoDate(end,"endDate");if(start&&end&&start>end)bad();
      const offset=numeric("offset",0),limit=numeric("limit",25);
      if(!Number.isSafeInteger(offset)||offset>100000||!Number.isSafeInteger(limit)||limit<1||limit>50||(search?.length??0)>120)bad();
-     const query:OpeningEvidenceList={centerId,offset,limit,...(status?{status}:{}),...(subjectType?{subjectType}:{}),
+     const phase=input.get("phase"),unclosed=input.get("unclosed");
+     if(phase!==null&&phase!=="BOTH"&&phase!=="OPENING"&&phase!=="CLOSING")bad();
+     if(unclosed!==null&&(!phase||phase==="OPENING"||!["UNCLOSED","OVERDUE"].includes(unclosed)))bad();
+     if(phase){if(checklistRuntimeMode(env)!=="CHECKLIST_V1")deny();await authorize("delivery.class_closing.view");}
+     const query:OpeningEvidenceList={...(phase?{phase}:{}),...(unclosed==="UNCLOSED"||unclosed==="OVERDUE"?{unclosed}:{}),centerId,offset,limit,...(status?{status}:{}),...(subjectType?{subjectType}:{}),
        ...(search?{search}:{}),...(start?{startDate:start}:{}),...(end?{endDate:end}:{})};
      return ok(await reads.list(query,admittedReviewer?.staffId??null,Boolean(admittedReviewer&&admittedReviewer.staffId===null)));
    }

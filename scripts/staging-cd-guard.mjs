@@ -527,6 +527,26 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if (name !== files[i]) fail("non-prefix ledger divergence at " + (i+1) + ": " + name + " != " + files[i]);
   });
   const pending=files.slice(appliedNames.length);
+  // PAP-3015: additive closing history and private evidence; only the rehearsed manifest.
+  const closingFile="0247_delivery_class_closing.sql";
+  if(pending.includes(closingFile)){
+    const previous="0246_pinoria_staff_session_gift.sql";
+    const digest=file=>createHash("sha256").update(String(migrationSources[file])).digest("hex");
+    if(pending.length!==1||appliedNames.at(-1)!==previous||
+       digest(previous)!=="12f17bdb05cd53e9e9028c519318864ac1bf59cc40ad1d0cdcbc1c488d9934f9"||
+       digest(closingFile)!=="b9b88e5c5131dff4b4f683715a27657184de3452f03cb2777c07b0230fd6a80c")
+      fail("requires exact PAP-3015 class closing migration");
+  }
+  // PAP-3003: isolated replay preserved all 25 Staging gift rows.
+  const staffGift="0246_pinoria_staff_session_gift.sql";
+  if(pending.includes(staffGift)){
+    const previous="0245_pinoria_set_member_display_name.sql";
+    const digest=file=>createHash("sha256").update(String(migrationSources[file])).digest("hex");
+    if(pending.length!==1||appliedNames.at(-1)!==previous||
+      digest(previous)!=="478d08336056e9752763d4ad2cbba4b64c641a38e1138d7b8f589dd1956cd292"||
+      digest(staffGift)!=="12f17bdb05cd53e9e9028c519318864ac1bf59cc40ad1d0cdcbc1c488d9934f9")
+      fail("requires exact PAP-3003 Gift migration");
+  }
   // PAP-2975: exact rehearsed Gift pair. Recovery requires a real 0244 ledger entry.
   const giftBase="0243_classroom_inactive_manual_inclusion.sql";
   const giftOrder="0244_pinoria_gift_visit_order.sql";
@@ -941,6 +961,8 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
           "3de9cf32ed37736d4d751e9f1513465c064dbcdfbff210999939beddcc902e5e") continue;
       fail("requires exact PAP-1982 0180 admission: "+file);
     }
+    if (file===closingFile && pending.includes(file)) continue;
+    if (file===staffGift && pending.includes(file)) continue;
     if (isAdmittedStructuralMigration(file, contents, appliedNames, pending)) continue;
     for(const statement of statements) {
       if (!allowed.some(regex=>regex.test(statement))) fail("requires explicit migration admission: " + file + ": " + statement.slice(0,90));

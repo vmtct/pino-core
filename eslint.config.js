@@ -22,6 +22,15 @@ export default tseslint.config(
     ],
   },
   {
+    files: ["docs/api-registry.mjs"],
+    extends: [tseslint.configs.disableTypeChecked],
+    rules: { ...tseslint.configs.disableTypeChecked.rules },
+    languageOptions: {
+      parserOptions: { project: false, projectService: false },
+      globals: { process: "readonly", console: "readonly" },
+    },
+  },
+  {
     // Native Node .mjs tests are linted, but do not belong to TypeScript projectService.
     files: ["test/*.node-test.mjs", "test/**/*.node-test.mjs"],
     extends: [tseslint.configs.disableTypeChecked],

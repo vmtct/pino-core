@@ -2202,3 +2202,24 @@ test("PAP-2975 exact Gift pair and recorded first-step recovery only",()=>{
  assert.throws(()=>run(sources,[]),/PAP-2975/);
  run(sources,names,"after");
 });
+
+test("PAP-3003 only the rehearsed Gift migration on 0245",()=>{
+ const names=["0245_pinoria_set_member_display_name.sql","0246_pinoria_staff_session_gift.sql"];
+ const src=Object.fromEntries(names.map(f=>[f,readFileSync(new URL("../migrations/"+f,import.meta.url),"utf8")]));
+ const applied=names.slice(0,1);
+ run(src,applied);
+ for(const f of names)assert.throws(()=>run({...src,[f]:src[f]+" "},applied),/PAP-3003/);
+ assert.throws(()=>run({...src,"0247_extra.sql":"SELECT 1;"},applied),/PAP-3003/);
+ assert.throws(()=>run(src,[]),/PAP-3003/);
+ run(src,names,"after");
+});
+
+test("PAP-3015 admission binds the exact predecessor, content and single pending change",()=>{
+ const names=["0246_pinoria_staff_session_gift.sql","0247_delivery_class_closing.sql"];
+ const src=Object.fromEntries(names.map(f=>[f,readFileSync(new URL("../migrations/"+f,import.meta.url),"utf8")]));
+ const applied=names.slice(0,1);
+ run(src,applied);run(src,names,"after");
+ for(const f of names)assert.throws(()=>run({...src,[f]:src[f]+" "},applied),/PAP-3015/);
+ assert.throws(()=>run({...src,"0248_extra.sql":"SELECT 1;"},applied),/PAP-3015/);
+ assert.throws(()=>run(src,[]),/PAP-3015/);
+});

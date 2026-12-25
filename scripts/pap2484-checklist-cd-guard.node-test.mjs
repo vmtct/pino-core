@@ -63,3 +63,21 @@ const recoveryVariations = [
 
 test("PAP-2931 exact recovery mail passes steady Checklist and initial cutover",()=>{for(const prior of [undefined,"CHECKLIST_V1"]){const t=team();recoveryMail(t.version.result.resources.bindings);assert.equal(pre(cfg("CHECKLIST_V1"),core(prior),t).to,"CHECKLIST_V1")}});
 for(const [name,edit] of recoveryVariations)test("PAP-2931 Checklist rejects "+name,()=>{const t=team(), b=recoveryMail(t.version.result.resources.bindings);edit(b);assert.throws(()=>pre(cfg("CHECKLIST_V1"),core("CHECKLIST_V1"),t));});
+
+test("steady split requires the live Staging Founder checklist binding",()=>{
+  const t=team(old);
+  t.version.result.resources.bindings=t.version.result.resources.bindings.filter(x=>x.name!=="PINO_HO_CHECKLIST_CORE");
+  const ho=svc("PINO_HO_CHECKLIST_CORE","HoChecklistControlPlane");
+  const env=txt("APP_ENV","staging");
+  const check=founderEvidence=>assertChecklistCdPre({config:cfg("CHECKLIST_V1"),previousVersionId:cv,
+    coreEvidence:core("CHECKLIST_V1"),teamEvidence:t,founderEvidence});
+  const founder=evidence(old,"founder",[env,ho]);
+  assert.equal(check(founder).to,"CHECKLIST_V1");
+  assert.throws(()=>check());
+  for(const patch of [{service:"wrong"},{entrypoint:"wrong"},{type:"plain_text"}]){
+    assert.throws(()=>check(evidence(old,"founder",[env,{...ho,...patch}])));
+  }
+  assert.throws(()=>check(evidence(old,"founder",[txt("APP_ENV","wrong"),ho])));
+  founder.deployments.result.deployments[0].versions[0].percentage=50;
+  assert.throws(()=>check(founder));
+});

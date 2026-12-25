@@ -86,6 +86,10 @@
           "bucket_name": "pino-staff-documents-staging"
         },
         {
+          "binding": "LESSON_CONTENT",
+          "bucket_name": "pino-lesson-content-staging"
+        },
+        {
           "binding": "MEMBER_MEDIA",
           "bucket_name": "pino-member-media-staging"
         }

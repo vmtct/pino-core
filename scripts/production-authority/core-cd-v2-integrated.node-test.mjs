@@ -32,9 +32,9 @@ function workflowFixtures(){
 test('pinned workflow census exactly regenerates all source files',()=>{
  const dir=new URL('../../.github/workflows/',import.meta.url);
  const files=readdirSync(dir,{withFileTypes:true}).filter(x=>x.isFile()).map(x=>({name:x.name,bytes:read('.github/workflows/'+x.name)}));
- // Preserve the historical baseline; pin later credential workflows and the exact PAP-2768 Staging-only identity writer.
- const addedNames=new Set(['core-cdv2-m4-bootstrap.yml','core-cdv2-m4c-rehearsal.yml','core-cdv2-m4c-user-auth-check.yml','core-cdv2-m4c-policy-review.yml','core-cdv2-m4c-scoped-qualification.yml','pap2768-gift-staging-identity.yml']);
- assert.equal(files.length,177);
+ // Preserve the historical baseline; pin later credential workflows and the exact Staging-only identity writers for gifts and class closing.
+ const addedNames=new Set(['core-cdv2-m4-bootstrap.yml','core-cdv2-m4c-rehearsal.yml','core-cdv2-m4c-user-auth-check.yml','core-cdv2-m4c-policy-review.yml','core-cdv2-m4c-scoped-qualification.yml','pap2768-gift-staging-identity.yml','pap3015-closing-staging-identities.yml']);
+ assert.equal(files.length,178);
  const added=files.filter(f=>addedNames.has(f.name));
  const inv=buildWorkflowInventory('d19408beaf13deaa66b873160b38f27dbabd7eb2',files.filter(f=>!addedNames.has(f.name)));
  assert.equal(inv.rows.length,171);
@@ -54,6 +54,7 @@ test('pinned workflow census exactly regenerates all source files',()=>{
   {name:'core-cdv2-m4c-scoped-qualification.yml',sha256:'128bae1c9a967cb21be7a32042a559ef0d626abd5a355de607c3fe2169e5806d',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'core-cdv2-m4c-user-auth-check.yml',sha256:'1554e851ce914db9c2bb16e1cb2e27232f88a46885f3b60256437a01db13efb2',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'pap2768-gift-staging-identity.yml',sha256:'9ec34cbb38b8d6e41b51bb0a4dd48c7388d85a3e4d6f0a014327510d29548907',tags:['EFFECT'],reviewClass:'STAGING_CI_REVIEW'},
+  {name:'pap3015-closing-staging-identities.yml',sha256:'f5f2768c671c0d951de840744a7116012f3d56dac79988a59d0d29b6a4e0f4ef',tags:['EFFECT'],reviewClass:'STAGING_CI_REVIEW'},
  ]);
  assert.ok(inv.rows.find(x=>x.name==='core-production-release.yml').tags.includes('OLD_D1'));
  assert.ok(inv.rows.find(x=>x.name==='production-runtime-secret-bootstrap.yml').reviewClass==='CREDENTIAL_SEPARATE');
