@@ -5,6 +5,7 @@ import type {AccessService} from "../../modules/access-control/application/acces
 import type {AccessPrincipal,AccessResourceContext,TeamSurface} from "../../modules/access-control/domain/types";
 import {LearningSyllabusService} from "../../modules/catalog/application/learning-syllabus-service";
 import {PianoCatalogService} from "../../modules/catalog/application/piano-catalog-service";
+import {readClassDayStatus} from "../../modules/delivery/application/class-day-status";
 import {SessionService} from "../../modules/delivery/application/session-service";
 import {StudentProfileService} from "../../modules/identity/application/student-profile-service";
 import {PianoProgressService} from "../../modules/learning-progress/application/piano-progress-service";
@@ -67,8 +68,10 @@ export async function dispatchDayOfLearningTransport(env:Env,context:RequestCont
         message:"No authorized classroom for the selected Center",
         category:"forbidden",httpStatus:403});
     }
+    const visible=day.occurrences.filter((_,index)=>permissions[index]);
+    const statuses=await readClassDayStatus(db,centerId,localDate,visible.map(row=>row.runningClassId));
     return ok({...day,
-      occurrences:day.occurrences.filter((_,index)=>permissions[index]),
+      occurrences:visible.map(row=>({...row,dayStatus:statuses.get(row.runningClassId)})),
       suppressed:day.suppressed.filter((_,index)=>permissions[day.occurrences.length+index]),
     });
   }
