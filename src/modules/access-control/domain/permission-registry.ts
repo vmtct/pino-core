@@ -130,6 +130,10 @@ export const PERMISSION_REGISTRY = [
   permission("delivery.class_opening.view_self", "delivery", "View own class opening", "Read verified opening and evidence for an assigned own class occurrence.", "read", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("delivery.class_opening.confirm_self", "delivery", "Confirm own class opening", "Commit one assigned class opening with private initial photo.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("delivery.class_opening.append_self", "delivery", "Append own class opening photo", "Append a private correction round to an existing assigned class opening.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
+  permission("delivery.class_closing.view_self", "delivery", "View assigned class closing", "Read closing checklist and evidence for an assigned occurrence.", "read", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),
+  permission("delivery.class_closing.confirm_self", "delivery", "Close assigned class", "Confirm closing or correct own rejected proof.", "mutation", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),
+  permission("delivery.class_closing.view", "delivery", "View class closing", "Read closing evidence within authorized Center.", "read", "BO", CENTER_ONLY),
+  permission("delivery.class_closing.review", "delivery", "Review class closing", "Decide a pending class closing in the authorized Center.", "mutation", "BO", CENTER_ONLY),
   permission("delivery.opening_evidence.view", "delivery", "View opening evidence", "Read verified opening evidence within authorized Center.", "read", "BO", CENTER_SCOPES),
   permission("delivery.opening_evidence.review", "delivery", "Review opening evidence", "Approve or reject latest pending evidence in authorized Center.", "mutation", "BO", CENTER_SCOPES),
   // PAP-2439 / PAP-761: distinct private Founder catalog and Center-scoped class assignment.

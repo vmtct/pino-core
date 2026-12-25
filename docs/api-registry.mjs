@@ -71,6 +71,39 @@ for(const resource of ['items','roots']){
   garden(path+'/{id}',['id!'],'Garden '+resource+' detail');
 }
 garden('pinoria/garden/templates/{worldId}',['worldId!'],'worldId, revision, status, layoutKey or null');
+// PAP-3015 · Delivery. Verified clients in Team lib/tos-class-opening-client,
+// ClassClosingPanel, lib/bo-opening-evidence-api, ClosingEvidence, checklist-configuration-facade.
+// Single occurrence / assignment operations only. Private photos require the same authenticated scope.
+const staffScope=['centerId!','runningClassId!','localDate!'];
+const staffClass=bind('workforce','class-opening-transport','bb7f0449783bbceae000a7535938866c3af658ea','TOS active staff, Center and assigned occurrence');
+staffClass('class-opening',staffScope,'Opening, checklist, history','delivery.class_opening.view_self');
+staffClass('class-opening',[...staffScope,'photo OR fingerprint + answers'],'Opening snapshot','delivery.class_opening.confirm_self','POST');
+staffClass('class-opening/append',[...staffScope,'openingReceiptId!','expectedVersion!','requestKey!','photo(s) or itemPhotos','note'],'Opening snapshot','delivery.class_opening.append_self','POST');
+staffClass('class-opening/photo',[...staffScope,'openingReceiptId!','assetId!'],'Private photo MIME + base64','delivery.class_opening.view_self');
+staffClass('class-closing',staffScope,'Opening ID + requirements or closing proof','delivery.class_closing.view_self + assigned staff');
+staffClass('class-closing/photo',[...staffScope,'assetId!'],'Private closing photo MIME + base64','delivery.class_closing.view_self + assigned staff');
+staffClass('class-closing',[...staffScope,'openingReceiptId!','expectedVersion!','fingerprint on initial','answers!'],'Confirmed closing or correction','delivery.class_closing.confirm_self + assigned staff; corrections by closer','POST');
+const ev=bind('bo','opening-evidence-transport','ae0718c74ba617c2f093a6e3a89171f39283b36c','delivery.opening_evidence.view in Center');
+ev('opening-evidence',['centerId!',...page,'status','subjectType','search','startDate','endDate','phase','unclosed'],'Scoped rows + total','delivery.opening_evidence.view; phase additionally requires delivery.class_closing.view');
+for(const close of [false,true]){
+ const path=close?'opening-evidence/CLASS/{id}/closing':'opening-evidence/{subjectType}/{id}';
+ const read='delivery.opening_evidence.view'+(close?' + delivery.class_closing.view':'');
+ ev(path,['centerId!','id!'],'Checklist + review history',read);
+ ev(path+'/photo/{assetId}',['centerId!','id!','assetId!'],'Private image MIME + base64',read);
+ ev(path+'/review',['centerId!','id!','expectedVersion!','verdict!','reason for rejection',...(close?[]:['roundId!','requestKey!'])],'Review result',read+' + delivery.opening_evidence.review'+(close?' + delivery.class_closing.review':''),'POST');
+}
+const config=bind('bo','checklist-configuration-transport','08aeaf4b0ce799bebfa4b1358934216d01691589','BO selected Center + delivery.class_checklist.view or scoped Founder');
+for(const suffix of ['checklist','closing-checklist']){
+ const path='running-classes/{runningClassId}/'+suffix;
+ config(path,['centerId!','runningClassId!'],'Catalog and current ordered assignment');
+ config(path+'/capabilities',['centerId!','runningClassId!'],'Actor, mode and effective keys');
+ config(path,['centerId!','runningClassId!','expectedVersion!','itemIds!'],'Assignment revision','delivery.class_checklist.view + manage or scoped Founder','PATCH');
+}
+config('ho/checklist',[],'Catalog','Founder HO + delivery.checklist.ho_view');
+config('ho/checklist/capabilities',[],'Catalog capabilities','Founder HO + delivery.checklist.ho_view');
+config('ho/checklist/{id}',['id!'],'Item revision','Founder HO + delivery.checklist.ho_view');
+config('ho/checklist',['label!','mode!','status!','idempotency key!'],'Created item','Founder HO catalog view + manage','POST');
+config('ho/checklist/{id}',['id!','expectedVersion!','label!','mode!','status!'],'Item revision','Founder HO catalog view + manage','PATCH');
 const args=process.argv.slice(2);
 const query=args.filter(x=>x!=='--check').join(' ').toLowerCase();
 const matches=x=>JSON.stringify(x).toLowerCase().includes(query);

@@ -43,7 +43,7 @@ async function manageAllowed(check:()=>Promise<unknown>):Promise<boolean>{
 }
 export async function dispatchChecklistConfiguration(env:Pick<Env,"DB">,context:RequestContext,access:Access,principal:AccessPrincipal,req:BoAccessRequest,surface:"HO"|"BO",passwordSession:boolean){
  const path=req.path.replace(/^\/+/,""),ho=surface==="HO"&&(path==="ho/checklist"||path.startsWith("ho/checklist/")),
- boMatch=surface==="BO"?/^running-classes\/([^/]+)\/checklist(?:\/(capabilities))?$/.exec(path):null;
+ boMatch=surface==="BO"?/^running-classes\/([^/]+)\/(?:checklist|closing-checklist)(?:\/(capabilities))?$/.exec(path):null;
  if(!ho&&!boMatch)return null;
  if(!["development","staging"].includes(context.environment)||!passwordSession||principal.externalProvider!=="local_password")missing();
  if(context.actor?.actorType!=="user"||context.actor.actorId!==principal.userId||context.actor.support)denied();
@@ -52,7 +52,9 @@ export async function dispatchChecklistConfiguration(env:Pick<Env,"DB">,context:
  if(create?typeof req.idempotencyKey!=="string"||req.idempotencyKey.length<8||req.idempotencyKey.length>160||req.idempotencyKey.trim()!==req.idempotencyKey:req.idempotencyKey!==undefined)invalid();
  const current=await access.validatePrincipal(principal);
  if(current.userId!==principal.userId||current.externalProvider!=="local_password")denied();
- const store=new OpeningChecklistConfigurationStore(env.DB);
+ const closing=!!boMatch&&path.includes("/closing-checklist");
+ if(closing&&checklistRuntimeMode(env)!=="CHECKLIST_V1")denied();
+ const store=new OpeningChecklistConfigurationStore(env.DB,closing?"CLOSING":"OPENING");
  const admitHo=async()=>{
   const actor=await access.validatePrincipal(current);
   if(actor.userId!==current.userId||actor.externalProvider!=="local_password")denied();

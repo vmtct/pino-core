@@ -1,3 +1,4 @@
+import {ClassClosing} from "../../modules/delivery/application/class-closing";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {StaffCenterAssignmentReader} from "../../modules/access-control/application/staff-center-assignment";
@@ -32,12 +33,13 @@ const view="delivery.class_opening.view_self",confirm="delivery.class_opening.co
  */
 export async function dispatchClassOpening(env:Env,access:AccessService,principal:AccessPrincipal,
   method:string,path:string,input:Record<string,unknown>):Promise<{data:unknown}|null>{
-  if(!["class-opening","class-opening/append","class-opening/photo"].includes(path))return null;
-  if(!(path==="class-opening"&&(method==="GET"||method==="POST"))&&
+  const closing=path==="class-closing"||path==="class-closing/photo";
+  if(!closing&&!["class-opening","class-opening/append","class-opening/photo"].includes(path))return null;
+  if(!(path==="class-closing/photo"&&method==="GET")&&!((path==="class-opening"||path==="class-closing")&&(method==="GET"||method==="POST"))&&
     !(path==="class-opening/append"&&method==="POST")&&!(path==="class-opening/photo"&&method==="GET"))
     throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Unsupported class opening method",category:"validation",httpStatus:405});
   const base=["centerId","runningClassId","localDate"];
-  const extra=path==="class-opening/append"?["openingReceiptId","expectedVersion","requestKey","photo","photos","note","itemPhotos"]:
+  const extra=closing?(method==="POST"?["openingReceiptId","expectedVersion","fingerprint","answers"]:path==="class-closing/photo"?["assetId"]:[]):path==="class-opening/append"?["openingReceiptId","expectedVersion","requestKey","photo","photos","note","itemPhotos"]:
     path==="class-opening/photo"?["openingReceiptId","assetId"]:method==="POST"?["photo","fingerprint","answers"]:[];
   if(Object.keys(input).some(k=>![...base,...extra].includes(k)))bad("Unexpected opening field");
   const centerId=parseCanonicalId<"center">(key(input.centerId)),runningClassId=parseCanonicalId<"running_class">(key(input.runningClassId));
@@ -72,6 +74,30 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
     return {...a,opening};
   };
   const mediaPolicy=new ClassChecklistMediaPolicy(env.DB),configuration=new OpeningChecklistConfigurationStore(env.DB),mode=checklistRuntimeMode(env);
+  if(closing){
+    if(mode!=="CHECKLIST_V1")deny();
+    const permission=method==="GET"?"delivery.class_closing.view_self":"delivery.class_closing.confirm_self";
+    const admitted=await readScope(principal,permission);
+    const openingReceiptId=admitted.opening?.receipt.receiptId;
+    if(!openingReceiptId)conflict();
+    const service=new ClassClosing(env,{centerId,openingReceiptId});
+    const check=async()=>{
+      const next=await readScope(principal,permission);
+      if(next.staffId!==admitted.staffId||next.opening?.receipt.receiptId!==openingReceiptId)deny();
+    };
+    const requirements=()=>new OpeningChecklistConfigurationStore(env.DB,"CLOSING").readRequirements(admitted.occurrence);
+    if(path==="class-closing/photo"){
+      const data=await service.photo(key(input.assetId));await check();return {data};
+    }
+    if(method==="GET"){
+      const saved=await service.presentation();
+      const receipt=saved?{...saved,canCorrect:saved.status==="REJECTED"&&saved.closedBy===admitted.staffId}:null;
+      const data={openingReceiptId,receipt,requirements:receipt?null:await requirements()};
+      await check();return {data};
+    }
+    if(key(input.openingReceiptId)!==openingReceiptId)conflict();
+    return {data:await service.submit({userId:principal.userId,staffId:admitted.staffId},input,requirements,decodeReceptionPhoto,check)};
+  }
   const evidence=new OpeningEvidenceCommand(async(actor,scope,operation)=>{
     if(operation==="REVIEW")deny();
     const a=await readScope(actor,operation==="APPEND"?append:view,scope);

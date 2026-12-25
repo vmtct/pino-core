@@ -12,14 +12,14 @@ import {ClassEntryAuditHistoryReader} from "./class-entry-audit-history-reader";
 import {ClassChecklistHistoryReader} from "./class-checklist-history-reader";
 
 type Status="PENDING"|"APPROVED"|"REJECTED";
-type Row={
+type Row={closed_at?:string|null;closer?:string|null;close_status?:string|null;
  subject_type:"CLASS"|"RECEPTION";opening_receipt_id:string;center_id:string;work_date:string;subject_label:string;
  opened_at:string;submitter_name:string|null;latest_actor_staff_id:string|null;latest_actor_name:string|null;latest_actor_user_id:string|null;latest_kind:"SUBMISSION"|"REVIEW";
  latest_round_id:string;version:number;review_status:Status;modified_at:string;
 };
 type HistoryRow={event_id:string;round_id:string;version:number;kind:"SUBMISSION"|"REVIEW";
  actor_staff_id:string|null;actor_user_id:string|null;occurred_at:string;private_asset_id:string|null;additional_photos_json:string;submission_note:string;verdict:"APPROVED"|"REJECTED"|null;reason:string|null};
-export type OpeningEvidenceList=Readonly<{centerId:string;offset:number;limit:number;status?:Status;
+export type OpeningEvidenceList=Readonly<{phase?:'BOTH'|'OPENING'|'CLOSING';unclosed?:'UNCLOSED'|'OVERDUE';centerId:string;offset:number;limit:number;status?:Status;
  subjectType?:"CLASS"|"RECEPTION";search?:string;startDate?:string;endDate?:string}>;
 /** Only an already authorized BO Center can enter this projection. Runtime
  * permission checks belong at transport, never in client labels.
@@ -67,7 +67,7 @@ export class OpeningEvidenceReadService{
   `;
  }
  private project(r:Row,reviewerStaffId:string|null,founderWithoutStaff=false){
-  return {subjectType:r.subject_type,openingReceiptId:r.opening_receipt_id,centerId:r.center_id,workDate:r.work_date,
+  return {...(r.close_status?{closing:{status:r.close_status,closedAt:r.closed_at??null,closedBy:r.closer??null}}:{}),subjectType:r.subject_type,openingReceiptId:r.opening_receipt_id,centerId:r.center_id,workDate:r.work_date,
     subjectLabel:r.subject_label,openedAt:r.opened_at,submittedByLegalFullName:r.submitter_name,status:r.review_status,
     latestRoundId:r.latest_round_id,version:r.version,lastModifiedAt:r.version===1?r.opened_at:r.modified_at,
     lastModifiedByLegalFullName:r.version===1?null:r.latest_actor_name,
@@ -81,12 +81,35 @@ export class OpeningEvidenceReadService{
     (input.subjectType&&!["CLASS","RECEPTION"].includes(input.subjectType))||(input.search?.length??0)>120)
     throw new TypeError("INVALID_EVIDENCE_PAGE");
   const predicates=["1=1"],args:(string|number)[]=[centerId,centerId];
-  if(input.status){predicates.push("review_status=?");args.push(input.status);}
+      let source="scoped";
+    if(input.phase){
+      const zone=await this.db.prepare("SELECT time_zone FROM centers WHERE id=? AND status='active'").bind(centerId).first<{time_zone:string}>();
+      if(!zone?.time_zone)throw Error("CLOSING_CENTER_REQUIRED");
+      const parts=new Intl.DateTimeFormat("en-CA",{timeZone:zone.time_zone,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).formatToParts(new Date());
+      const part=(k:string)=>parts.find(p=>p.type===k)?.value;
+      const now=part("year")+"-"+part("month")+"-"+part("day")+"T"+part("hour")+":"+part("minute")+":"+part("second");
+      source=`(SELECT s.*,initial.occurred_at closed_at,n.legal_name closer,
+       CASE WHEN s.subject_type!='CLASS' THEN NULL WHEN last.kind IS NULL THEN
+         CASE WHEN s.work_date||'T'||rc.window_ends_local<? THEN 'OVERDUE' ELSE 'UNCLOSED' END
+        WHEN last.kind IN ('CLOSED','RESUBMITTED') THEN 'PENDING' ELSE last.kind END close_status
+       FROM scoped s LEFT JOIN delivery_class_opening_receipts o ON s.subject_type='CLASS' AND o.receipt_id=s.opening_receipt_id AND o.center_id=s.center_id
+       LEFT JOIN running_classes rc ON rc.id=o.running_class_id AND rc.center_id=s.center_id
+       LEFT JOIN delivery_class_closing_events initial ON initial.opening_receipt_id=o.receipt_id AND initial.center_id=s.center_id AND initial.version=1
+       LEFT JOIN verified_names n ON n.staff_id=initial.actor_staff_id
+       LEFT JOIN delivery_class_closing_events last ON last.opening_receipt_id=o.receipt_id AND last.center_id=s.center_id AND last.version=(SELECT MAX(version) FROM delivery_class_closing_events WHERE opening_receipt_id=o.receipt_id))`;
+      args.push(now);
+      if(input.phase==="CLOSING")predicates.push("subject_type='CLASS'");
+      if(input.unclosed)predicates.push(input.unclosed==="OVERDUE"?"close_status='OVERDUE'":"close_status IN ('UNCLOSED','OVERDUE')");
+    }
+    if(input.status){
+      if(input.phase==="BOTH"){predicates.push("(review_status=? OR close_status=?)");args.push(input.status,input.status)}
+      else{predicates.push(input.phase==="CLOSING"?"close_status=?":"review_status=?");args.push(input.status)}
+    }
   if(input.subjectType){predicates.push("subject_type=?");args.push(input.subjectType);}
   if(input.startDate){predicates.push("work_date>=?");args.push(input.startDate);}
   if(input.endDate){predicates.push("work_date<=?");args.push(input.endDate);}
   if(input.search){predicates.push("(instr(lower(subject_label),lower(?))>0 OR instr(lower(COALESCE(submitter_name,'')),lower(?))>0)");args.push(input.search,input.search);}
-  const q=this.base(centerId)+" SELECT * FROM scoped WHERE "+predicates.join(" AND ");
+  const q=this.base(centerId)+" SELECT * FROM "+source+" WHERE "+predicates.join(" AND ");
   const [count,rows]=await this.db.batch([
     this.db.prepare("SELECT count(*) total FROM ("+q+")").bind(...args),
     this.db.prepare(q+" ORDER BY opened_at DESC,subject_type,opening_receipt_id LIMIT ? OFFSET ?").bind(...args,limit,offset),
