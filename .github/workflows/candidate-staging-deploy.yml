@@ -202,7 +202,7 @@ jobs:
             test -s "$lesson_file"
             lesson_args=(--secrets-file "$lesson_file" --var LESSON_M2_RUNTIME:qa-private)
           fi
-          npx wrangler deploy --env staging "${lesson_args[@]}" --tag "staging-${short_sha}" --message "$message" | tee staging-deploy-output.log
+          npx wrangler deploy --env staging "${lesson_args[@]}" --tag "staging-${short_sha}" --message "$message" --outdir "$RUNNER_TEMP/core-staging-output" | tee staging-deploy-output.log
           deployed="$(node scripts/core-staging-deployment-attestation.mjs staging-deploy-output.log "$PREVIOUS_VERSION" "$message" "staging-${short_sha}")"
           smoke_ok=true
           if ! npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT 1 AS ok" --json > smoke.json; then
@@ -231,6 +231,19 @@ jobs:
             --arg prev "$PREVIOUS_VERSION" --arg version "$deployed" \
             '{kind:"CORE_STAGING_CD_PASS",sourceSha:$sha,runId:$run,previousVersionId:$prev,
               activeVersionId:$version,trafficPercent:100,productionMutation:false}' > staging-release-receipt.json
+      - name: Retain only the verified Staging Worker module and deployment identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/staging-promotion/retain-core.mjs "$RUNNER_TEMP/core-staging-output" staging-release-receipt.json "$RUNNER_TEMP/core-archive"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-staging-module-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 30
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/core-archive/core.bundle
+            ${{ runner.temp }}/core-archive/identity.json
       - name: Remove temporary QA secret file
         if: always()
         shell: bash

@@ -44,7 +44,11 @@ test('pinned workflow census exactly regenerates all source files',()=>{
  const stagingName='staging-runtime-secret-bootstrap.yml';
  const stagingRow=baseline.rows.find(row=>row.name===stagingName);
  assert.deepEqual(stagingRow,{name:stagingName,sha256:'d47bfdfb03cd9ef43aefa640751b5a3fab3dd6a08fa726f986d20844ba5fa39e',tags:['EFFECT','INDIRECT'],reviewClass:'STAGING_CI_REVIEW'});
- const expectedRows=baseline.rows.map(row=>row.name===stagingName
+ // PAP-3023 Staging module retention. Pin both the original row and the reviewed successor.
+ const cdName='candidate-staging-deploy.yml';
+ assert.deepEqual(baseline.rows.find(row=>row.name===cdName),{name:cdName,sha256:'66980d8246b5c212713aa99966e3dd6ba572f6d1601c006c1369ae9e19cadf18',tags:['EFFECT'],reviewClass:'STAGING_CI_REVIEW'});
+ const expectedRows=baseline.rows.map(row=>row.name===cdName
+  ? {...row,sha256:'46f34a11d70addd9c61a3827479b65655b5cf3d152b779f2f86dd509b0206859'} : row.name===stagingName
   ? {...row,sha256:'aff2de9034b26228b402b0d7f7ab8e6556eb1a97bedea0359faeacaa62436b77'} : row);
  assert.deepEqual(inv,{...baseline,rows:expectedRows});
  assert.deepEqual(buildWorkflowInventory(S(),added).rows,[
