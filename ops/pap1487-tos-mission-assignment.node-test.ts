@@ -247,6 +247,24 @@ void describe('PAP-1487 / PAP-1188 TOS Assignment transport',()=>{
    await assert.rejects(x.request('GET','',{},'unauth',{...ctx,actor:undefined} as unknown as RequestContext),status(403));
   }finally{x.sql.close();}
  });
+ void it('Staging staff create is independent of shift, but not ACL or roster',async()=>{
+  for(const kind of ['ta','unassigned','inactive','absent','noGrant','conflict']){
+   const x=setup();try{
+    x.sql.exec(kind==='ta'?"UPDATE workforce_running_class_responsibilities SET role_type='TEACHING_ASSISTANT'":"DELETE FROM workforce_running_class_responsibilities");
+    if(kind==='inactive')x.inactive();
+    if(kind==='absent')x.noOccurrence();
+    if(kind==='noGrant')x.grants([]);
+    if(kind==='conflict')x.conflict();
+    const staging={...ctx,environment:'staging' as const};
+    const result=x.request('POST','',{missionId:mission,expectedVersion:0},'staff-'+kind,staging);
+    if(kind==='ta'||kind==='unassigned'){
+     const row=(await result)!.body.data as StudentMissionAssignmentRecord;
+     assert.equal(row.status,'ASSIGNED');
+     await assert.rejects(x.request('POST','/'+row.id+'/cancel',{expectedVersion:1,reason:'test'},'cancel-staff',staging),status(403));
+    }else await assert.rejects(result,status(403),kind);
+   }finally{x.sql.close()}
+  }
+ });
  void it('requires canonical ACTIVE TEACHER responsibility on exact Staff Center RunningClass and date',async()=>{
   const scenarios=[
    ['missing',"DELETE FROM workforce_running_class_responsibilities"],

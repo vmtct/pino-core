@@ -11,7 +11,7 @@ export interface TosAssignmentScope {
  centerId:string;studentId:string;runningClassId:string;localDate:string;teachingContextKey:string;
 }
 export type AssignmentClassroomProjector=Pick<SessionFreeClassroomTodayService,'projectDay'>;
-type AssignmentAuthorization={operation:'READ'|'MUTATE'}|{operation:'CREATE';missionId:string};
+type AssignmentAuthorization={operation:'READ'|'MUTATE'|'CREATE_ACCESS'}|{operation:'CREATE';missionId:string};
 const deny=(message:string):never=>{throw new DomainError({code:ErrorCode.AccessPermissionDenied,
  message,category:'forbidden',httpStatus:403});};
 export interface MissionAssignmentDefinitionEvidence {
@@ -52,7 +52,11 @@ export class TosMissionAssignmentAuthority {
   if(!rosterScope.global&&!rosterScope.centerIds.includes(centerId))deny('MISSION_ASSIGNMENT_CENTER_DENIED');
   if(options.operation!=='READ'){
    await this.access.authorize(p,'student.mission_assignment.execute',{centerId});
-   // PAP-1487: an execute grant is necessary but cannot substitute actual
+  }
+  // PAP-3011: Staging permits authorized Staff to assign without a teaching shift.
+  const staffCreate=ctx.environment==='staging'&&(options.operation==='CREATE_ACCESS'||options.operation==='CREATE');
+  if(options.operation!=='READ'&&!staffCreate){
+   // Other writes and environments still require actual
    // Workforce TEACHER responsibility on the precise classroom occurrence.
    // TA, another class/date/Center, or cancelled responsibility fail closed.
    const teacher=await this.db.prepare(`SELECT r.id FROM workforce_running_class_responsibilities r
