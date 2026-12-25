@@ -130,6 +130,17 @@ export class ClassFirstOpeningStore{
     if(!isCanonicalId(row.id)||JSON.stringify(JSON.parse(row.result_json))!==JSON.stringify(committed))throw new Error("CLASS_ENTRY_AUDIT_RECEIPT_INVALID");
     return Object.freeze({outcome:w.meta.changes===1?"CREATED" as const:"REPLAYED" as const,event:Object.freeze(committed)});
   }
+  /** Closing-only lookup after active Center authorization. Never returns opening evidence. */
+  async openingForClosing(occurrence:ProjectedOccurrence,staffId:string,at:string){
+    if(!this.args(occurrence,staffId,at))return null;
+    const row=await this.db.prepare(
+      "SELECT o.receipt_id FROM delivery_class_opening_receipts o "+
+      "JOIN delivery_opening_evidence_events e ON e.subject_type='CLASS' AND e.opening_receipt_id=o.receipt_id "+
+      "AND e.center_id=o.center_id AND e.version=1 AND e.kind='SUBMISSION' AND e.actor_staff_id=o.opened_by_staff_id "+
+      "WHERE o.center_id=? AND o.running_class_id=? AND o.local_date=?"
+    ).bind(occurrence.centerId,occurrence.runningClassId,occurrence.localDate).first<{receipt_id:string}>();
+    return row?.receipt_id??null;
+  }
   async canPersistAdmitted(occurrence:ProjectedOccurrence,staffId:string,at:string):Promise<boolean>{
     const args=this.args(occurrence,staffId,at);
     return Boolean(args&&await this.db.prepare("SELECT 1 eligible FROM ("+eligible+")").bind(...args).first());
