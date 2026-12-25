@@ -82,6 +82,20 @@ export async function dispatchMissionLessonRuntime(surface:'BO'|'TOS',env:Runtim
 // PMS serial 3. Only verified revisions, no private content or learner identity in source.
 const publishedLessons=[
   {
+    "missionId": "01a2ab8a-9145-731b-983c-e6f983ef2538",
+    "code": "AC-FIX-VER-CHR-M1-02",
+    "version": 1,
+    "revision": 1,
+    "sha256": "3e06695203d132543793ba41df4e9709e4a74338ed3bb0100c659c545ab40131"
+  },
+  {
+    "missionId": "01a2ab8a-976e-726a-acba-1f702d233ebb",
+    "code": "AC-FIX-VER-CHR-M1-03",
+    "version": 1,
+    "revision": 1,
+    "sha256": "6f6532661afe3d4a42a917b60e1f0d30885f5ead4c25cb91fba3d1774bdae3c7"
+  },
+  {
     "missionId": "01a29290-ac79-7b5c-8515-b03336b59b57",
     "code": "AC-FIX-VER-CHR-M1-01",
     "version": 2,

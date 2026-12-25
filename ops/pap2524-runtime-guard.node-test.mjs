@@ -30,7 +30,7 @@ test('default-off, unsupported actor, alternate assignment and POST do not reach
 });
 
 test('Published Staging missions require private storage even with legacy provider configured',async()=>{
- for(const missionId of ['01a29290-ac79-7b5c-8515-b03336b59b57','01a29290-aa48-7f99-8880-5fec047644df']){
+ for(const missionId of ["01a2ab8a-9145-731b-983c-e6f983ef2538","01a2ab8a-976e-726a-acba-1f702d233ebb",'01a29290-ac79-7b5c-8515-b03336b59b57','01a29290-aa48-7f99-8880-5fec047644df']){
   const request={method:'GET',path:base+'?missionId='+missionId};
   assert.equal((await dispatchMissionLessonRuntime('TOS',env,ctx,access,staff,request)).status,404);
   const support={...ctx,actor:{...ctx.actor,support:{}}};
