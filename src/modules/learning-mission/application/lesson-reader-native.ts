@@ -1,4 +1,4 @@
-/** PAP-2524 — Source-only candidate. Not mounted in the transport. */
+import {readNativeLesson} from './native-lesson-content';
 import type {RequestContext} from '../../../app/request-context';
 import type {AccessService} from '../../access-control/application/access-service';
 import type {AccessPrincipal,StaffMemberAccessProof} from '../../access-control/domain/types';
@@ -7,7 +7,7 @@ import {StudentMissionAssignmentService} from './student-mission-assignment-serv
 import {parseCanonicalId} from '../../../platform/ids/canonical-id';
 import {DomainError} from '../../../platform/errors/domain-error';
 import {ErrorCode} from '../../../platform/errors/error-codes';
-import {createMissionLessonAuthority,createMissionLessonService,type Mapping,type LessonContext,type ProviderClient} from './mission-lesson-service';
+import {verifyLessonAssignment,createMissionLessonAuthority,createMissionLessonService,type Mapping,type Principal,type LessonContext,type ProviderClient} from './mission-lesson-service';
 
 type NativeRequest = {ctx:RequestContext;principal:AccessPrincipal;scope:TosAssignmentScope;assignmentId:string;missionId:string};
 type InternalContext = LessonContext & {native:NativeRequest};
@@ -31,8 +31,8 @@ function validate(r:NativeRequest):InternalContext{
  return {principal:{surface:'TOS',userId:p.userId,staffMemberId:p.staffMemberId},scope:s,assignmentId:r.assignmentId,missionId:r.missionId,native:r};
 }
 /** Each authorization pass uses the actual occurrence authority, canonical Core Assignment service and fresh Staff proof. */
-export function createCoreMissionLessonReader(deps:NativeLessonDependencies){
- const authorize=async(c:InternalContext)=>{
+type Shared=Pick<NativeLessonDependencies,'db'|'access'|'projector'|'getProof'|'authorizeLessonRead'>;
+function checks(deps:Shared,c:InternalContext){
   const {ctx,principal:p,scope:s,missionId}=c.native;
   const requireOccurrence=async()=>{
    if(!p.staffMemberId)deny();
@@ -40,20 +40,39 @@ export function createCoreMissionLessonReader(deps:NativeLessonDependencies){
    const authority=new TosMissionAssignmentAuthority(deps.db,deps.access,p,proof,deps.projector);
    await authority.authorize(ctx,s,{operation:'READ'});
   };
-  const authorizer=createMissionLessonAuthority<InternalContext>({
-   allowedRoots:deps.allowedRoots,
+  return {
    authorizeOccurrence:async()=>{await requireOccurrence();return true;},
    authorizeLessonRead:async()=>{await deps.authorizeLessonRead(p,s,missionId);return true;},
-   getAssignment:async(_p,centerId,assignmentId)=>{
+   getAssignment:async(_p:Principal,centerId:string,assignmentId:string)=>{
     const native=new StudentMissionAssignmentService(deps.db,{authorize:async(permission,actor,center)=>{
      if(permission!=='READ'||actor!==p.userId||center!==s.centerId||center!==centerId)deny();
      await requireOccurrence();
     }});
     return await native.get(ctx,centerId,assignmentId);
-   },getEditorialMapping:deps.getEditorialMapping,
-  });
-  return authorizer(c);
+   },
+  };
+}
+export function createPublishedLessonReader(deps:Shared,bucket:Pick<R2Bucket,'get'>,pin:{missionId:string;code:string;version:number;revision:number;sha256:string}){
+ return {
+  async read(r:NativeRequest){
+   if(r.ctx.environment!=='staging'||r.missionId!==pin.missionId)deny();
+   const c=validate(r);
+   const document=await readNativeLesson(bucket,async()=>{
+    const a=await verifyLessonAssignment(c,checks(deps,c));
+    const row=await deps.db.prepare("SELECT name FROM learning_missions WHERE id=? AND code=? AND version=? AND status='ACTIVE'")
+     .bind(pin.missionId,pin.code,pin.version).first<{name:string}>();
+    if(!row)return null;
+    return {...pin,title:row.name,assignmentId:r.assignmentId,assignmentVersion:a.version,admitted:true};
+   });
+   return {document,headers:{'cache-control':'private, no-store','x-content-type-options':'nosniff'}};
+  },
+  media:():Promise<never>=>Promise.reject(Object.assign(new Error('LESSON_MEDIA_UNAVAILABLE'),{code:'LESSON_MEDIA_UNAVAILABLE'})),
  };
+}
+export function createCoreMissionLessonReader(deps:NativeLessonDependencies){
+ const authorize=async(c:InternalContext)=>createMissionLessonAuthority<InternalContext>({
+  ...checks(deps,c),allowedRoots:deps.allowedRoots,getEditorialMapping:deps.getEditorialMapping,
+ })(c);
  const svc=createMissionLessonService<InternalContext>({
   authorize,client:deps.client,
   ...(deps.allowedMediaHosts?{allowedMediaHosts:deps.allowedMediaHosts}:{}),
@@ -70,7 +89,7 @@ export type CoreMissionLessonReader=ReturnType<typeof createCoreMissionLessonRea
 /** Native route candidate; caller must already resolve real TOS actor and apply global transport guards.
  * The reverse proxy must preserve private/no-store headers and the binary body. No mount in this slice.
  */
-export async function dispatchCoreMissionLessonCandidate(reader:CoreMissionLessonReader,ctx:RequestContext,principal:AccessPrincipal,request:{method:string;path:string;body?:unknown}):Promise<Response|null>{
+export async function dispatchCoreMissionLessonCandidate(reader:CoreMissionLessonReader|ReturnType<typeof createPublishedLessonReader>,ctx:RequestContext,principal:AccessPrincipal,request:{method:string;path:string;body?:unknown}):Promise<Response|null>{
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const match=/^\/learning\/mission-assignments\/([0-9a-f-]{36})\/lesson-plan(?:\/media\/([0-9a-f-]{36}))?$/.exec(url.pathname);
  if(!match)return null;
@@ -97,7 +116,7 @@ export async function dispatchCoreMissionLessonCandidate(reader:CoreMissionLesso
 /** Explicit candidate ABI over existing JSON TOS service binding. No provider URLs/secret headers.
  * A 2 MiB transfer cap is below the internal reader limit; larger media remains unavailable pending streaming.
  */
-export async function dispatchCoreMissionLessonRpcCandidate(reader:CoreMissionLessonReader,ctx:RequestContext,principal:AccessPrincipal,request:{method:string;path:string;body?:unknown}){
+export async function dispatchCoreMissionLessonRpcCandidate(reader:CoreMissionLessonReader|ReturnType<typeof createPublishedLessonReader>,ctx:RequestContext,principal:AccessPrincipal,request:{method:string;path:string;body?:unknown}){
  const response=await dispatchCoreMissionLessonCandidate(reader,ctx,principal,request);if(!response)return null;
  const contentType=response.headers.get('content-type')?.split(';')[0]??'';
  if(contentType==='application/json')return {status:response.status,body:await response.json(),requestId:ctx.requestId};

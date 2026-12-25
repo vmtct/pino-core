@@ -15,7 +15,7 @@ export const LEGACY = Object.freeze({
   docs:'pino-staff-documents-prod'
 });
 const STAGING_DB='a1eb92f1-66b8-4f03-a01b-73dfec1480f4';
-const stagedR2={MEDIA:'pino-media-staging',STAFF_DOCUMENTS:'pino-staff-documents-staging',MEMBER_MEDIA:'pino-member-media-staging'};
+const stagedR2={MEDIA:'pino-media-staging',STAFF_DOCUMENTS:'pino-staff-documents-staging',LESSON_CONTENT:'pino-lesson-content-staging',MEMBER_MEDIA:'pino-member-media-staging'};
 const one = (rows,name) => {
   check(Array.isArray(rows),'CONFIG_BINDINGS_MISSING');
   const matches=rows.filter(r=>r?.binding===name);

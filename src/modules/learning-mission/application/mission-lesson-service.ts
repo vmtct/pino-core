@@ -13,10 +13,8 @@ function reject(code:string):never{throw Object.assign(new Error(code),{code});}
 const equalScope=(a:Assignment,s:Scope)=>a.centerId===s.centerId&&a.studentId===s.studentId&&a.contextKey===s.teachingContextKey;
 const sameGrant=(a:Grant,b:Grant)=>a.missionId===b.missionId&&a.reference===b.reference&&a.revision===b.revision&&a.assignmentVersion===b.assignmentVersion;
 interface AuthorityOptions{allowedRoots:readonly string[];authorizeOccurrence:(p:Principal,s:Scope)=>Promise<boolean>;authorizeLessonRead:(p:Principal,s:Scope)=>Promise<boolean>;getAssignment:(p:Principal,centerId:string,assignmentId:string)=>Promise<Assignment|null>;getEditorialMapping:(missionId:string)=>Promise<Mapping|null>}
-export function createMissionLessonAuthority<C extends LessonContext>({authorizeOccurrence,authorizeLessonRead,getAssignment,getEditorialMapping,allowedRoots}:AuthorityOptions){
- const roots=new Set(allowedRoots);
- if(!roots.size||[...roots].some(x=>!isId(x))||[authorizeOccurrence,authorizeLessonRead,getAssignment,getEditorialMapping].some(x=>typeof x!=="function"))reject("LESSON_NOT_CONFIGURED");
- return async function authorize({principal,scope,assignmentId,missionId}:C):Promise<Grant>{
+export async function verifyLessonAssignment({principal,scope,assignmentId,missionId}:LessonContext,
+ {authorizeOccurrence,authorizeLessonRead,getAssignment}:Pick<AuthorityOptions,"authorizeOccurrence"|"authorizeLessonRead"|"getAssignment">){
   if(!principal||principal.surface!=="TOS"||!isId(principal.userId)||!isId(principal.staffMemberId)||!scope||
    ![scope.centerId,scope.studentId,scope.runningClassId,assignmentId,missionId].every(isId)||
    typeof scope.teachingContextKey!=="string"||!scope.teachingContextKey||typeof scope.localDate!=="string"||
@@ -24,6 +22,13 @@ export function createMissionLessonAuthority<C extends LessonContext>({authorize
   if(await authorizeOccurrence(principal,scope)!==true||await authorizeLessonRead(principal,scope)!==true)reject("LESSON_FORBIDDEN");
   const a=await getAssignment(principal,scope.centerId,assignmentId);
   if(!a||a.id!==assignmentId||a.missionId!==missionId||a.status!=="ASSIGNED"||!equalScope(a,scope)||!Number.isSafeInteger(a.version)||a.version<1)reject("LESSON_FORBIDDEN");
+  return a;
+}
+export function createMissionLessonAuthority<C extends LessonContext>({authorizeOccurrence,authorizeLessonRead,getAssignment,getEditorialMapping,allowedRoots}:AuthorityOptions){
+ const roots=new Set(allowedRoots);
+ if(!roots.size||[...roots].some(x=>!isId(x))||[authorizeOccurrence,authorizeLessonRead,getAssignment,getEditorialMapping].some(x=>typeof x!=="function"))reject("LESSON_NOT_CONFIGURED");
+ return async function authorize({principal,scope,assignmentId,missionId}:C):Promise<Grant>{
+  const a=await verifyLessonAssignment({principal,scope,assignmentId,missionId},{authorizeOccurrence,authorizeLessonRead,getAssignment});
   const m=await getEditorialMapping(missionId),reference=parseNotionReference(m?.reference);
   if(!m||m.missionId!==missionId||m.admitted!==true||!reference||!roots.has(reference)||typeof m.revision!=="string"||!m.revision)reject("LESSON_SOURCE_UNAVAILABLE");
   return {missionId,reference,revision:m.revision,assignmentVersion:a.version,admitted:true,...(m.title!==undefined?{title:m.title}:{})};
