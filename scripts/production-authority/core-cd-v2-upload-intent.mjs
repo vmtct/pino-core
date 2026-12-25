@@ -72,7 +72,7 @@ function targetMetadata({environment,configBytes,target,observation,now}){
  const crons=stage?s.triggers?.crons:[];check(Array.isArray(crons)&&Array.isArray(o.cronSchedules)&&same(sorted(o.cronSchedules),sorted(crons))&&crons.length===(stage?1:0),'UPLOAD_SCHEDULE_DRIFT');
  const db=stage?stageDb:BASELINE.d1.id,buckets=stage?stageBuckets:BASELINE.r2;
  check(Array.isArray(s.d1_databases)&&s.d1_databases.length===1&&s.d1_databases[0].binding==='DB'&&s.d1_databases[0].database_id===db,'UPLOAD_D1_DRIFT');
- check(Array.isArray(s.r2_buckets)&&s.r2_buckets.length===3&&unique(s.r2_buckets.map(x=>x.binding))&&s.r2_buckets.every(x=>buckets[x.binding]===x.bucket_name&&Object.hasOwn(buckets,x.binding)),'UPLOAD_R2_DRIFT');
+ check(Array.isArray(s.r2_buckets)&&s.r2_buckets.length===Object.keys(buckets).length&&unique(s.r2_buckets.map(x=>x.binding))&&s.r2_buckets.every(x=>buckets[x.binding]===x.bucket_name&&Object.hasOwn(buckets,x.binding)),'UPLOAD_R2_DRIFT');
  check(same(s.version_metadata,{binding:'CF_VERSION_METADATA'}),'UPLOAD_VERSION_METADATA');
  // PAP-2484 / PAP-2702: admit only the canonical optional Staging mode.
  // Initial mode transitions remain subject to their own native CD guard.
@@ -91,7 +91,7 @@ function targetMetadata({environment,configBytes,target,observation,now}){
  const inherited=[...ss,...(stage?extraStage:[])].map(name=>({name,type:'secret_text'}));
  if(!stage)inherited.push({name:'ZALO_APP_ID',type:'plain_text'});
  const expected=ordered([...direct,...inherited]);
- check(unique(expected.map(x=>x.name))&&expected.length===(stage?(hasChecklistMode?42:41):19),'UPLOAD_BINDING_CONTRACT');
+ check(unique(expected.map(x=>x.name))&&expected.length===(stage?(hasChecklistMode?43:42):19),'UPLOAD_BINDING_CONTRACT');
  for(const rows of [o.versionBindings,o.settingsBindings]){
   check(Array.isArray(rows)&&rows.length===expected.length&&same(ordered(rows),expected),'UPLOAD_EFFECTIVE_BINDING_DRIFT');
  }
