@@ -104,6 +104,8 @@ config('ho/checklist/capabilities',[],'Catalog capabilities','Founder HO + deliv
 config('ho/checklist/{id}',['id!'],'Item revision','Founder HO + delivery.checklist.ho_view');
 config('ho/checklist',['label!','mode!','status!','idempotency key!'],'Created item','Founder HO catalog view + manage','POST');
 config('ho/checklist/{id}',['id!','expectedVersion!','label!','mode!','status!'],'Item revision','Founder HO catalog view + manage','PATCH');
+const shiftVersion=bind('workforce','shift-admission-version','b4a29c97679f9533f6aa3338ba7d0531f9c6cc64','Private WorkforceControlPlane Staging only. No Staff access granted. Subsequent reads require Staff authentication, Center scope and record_self proof.');
+shiftVersion('shiftAdmissionVersion',[],'shift-admission.v1 + serving Worker versionId for one admission attempt',undefined,'RPC');
 const args=process.argv.slice(2);
 const query=args.filter(x=>x!=='--check').join(' ').toLowerCase();
 const matches=x=>JSON.stringify(x).toLowerCase().includes(query);
