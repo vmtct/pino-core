@@ -39,7 +39,7 @@ export interface ScheduledClassroomOccurrence {
   rosterCoverage: ClassroomRosterCoverage;
 }
 /** One visible student, with expected and manual truth kept independent. */
-export interface ClassroomRosterMember {
+export interface ClassroomRosterMember extends Partial<RosterDetails> {
   studentProfileId: CanonicalId<"student_profile">;
   studentDisplayName: string;
   status: "CANDIDATE" | "CONFLICT";
@@ -66,7 +66,8 @@ export interface ClassroomTodayProjection {
 }
 interface ClassRow { id: string; operational_name: string; path_program_id: string; path_display_name: string | null }
 interface CenterRow { time_zone: string }
-interface CandidateRow {
+import { rosterDetails, type RosterIdentity, type RosterDetails } from "./roster-demographics";
+interface CandidateRow extends RosterIdentity {
   student_profile_id: string;
   student_display_name: string;
   source_type: "ENROLLMENT" | "RENEWAL_GRACE";
@@ -124,16 +125,21 @@ export class SessionFreeClassroomTodayService {
         });
         continue;
       }
+      const details = new Map<string, RosterDetails>();
+      const remember = (identity: RosterIdentity) => {
+        details.set(identity.student_profile_id, rosterDetails(identity, localDate));
+      };
       const expectedRoster = await this.expectedRoster(
-        runningClassId, localDate, occurrence.pathProgramId,
+        runningClassId, localDate, occurrence.pathProgramId, remember,
       );
       const manualRosterInclusions = await new ClassroomRosterInclusionService(this.db)
-        .list(runningClassId, localDate);
+        .list(runningClassId, localDate, remember);
       const members = new Map<string, ClassroomRosterMember>();
       for (const learner of expectedRoster) {
         members.set(learner.studentProfileId, {
           studentProfileId: learner.studentProfileId,
           studentDisplayName: learner.studentDisplayName,
+          ...details.get(learner.studentProfileId),
           status: learner.status,
           planned: true,
           includedManually: false,
@@ -148,6 +154,7 @@ export class SessionFreeClassroomTodayService {
         } : {
           studentProfileId: inclusion.studentProfileId,
           studentDisplayName: inclusion.studentDisplayName,
+          ...details.get(inclusion.studentProfileId),
           status: "CANDIDATE",
           planned: false,
           includedManually: true,
@@ -177,9 +184,10 @@ export class SessionFreeClassroomTodayService {
     runningClassId: RunningClassId,
     localDate: string,
     pathProgramId: CanonicalId<"path_program">,
+    remember: (row: RosterIdentity) => void,
   ): Promise<PlannedRosterLearner[]> {
     const sql = [
-      "SELECT sub.student_profile_id, student.display_name AS student_display_name,",
+      "SELECT sub.student_profile_id, student.display_name AS student_display_name,student.gender,student.birth_year,student.birth_month,student.birth_day,",
       "'ENROLLMENT' AS source_type, enrollment.id AS source_id,",
       "sub.id AS subscription_id, enrollment.id AS enrollment_id",
       "FROM enrollments enrollment",
@@ -195,7 +203,7 @@ export class SessionFreeClassroomTodayService {
       "AND pause.starts_on_local_date<=?",
       "AND (pause.ends_before_local_date IS NULL OR ?<pause.ends_before_local_date))",
       "UNION ALL",
-      "SELECT grace.student_profile_id, student.display_name AS student_display_name,",
+      "SELECT grace.student_profile_id, student.display_name AS student_display_name,student.gender,student.birth_year,student.birth_month,student.birth_day,",
       "'RENEWAL_GRACE' AS source_type, grace.id AS source_id,",
       "predecessor.id AS subscription_id, enrollment.id AS enrollment_id",
       "FROM renewal_grace_authorizations grace",
@@ -217,6 +225,7 @@ export class SessionFreeClassroomTodayService {
 
     const grouped = new Map<string, { displayName: string; sources: PlannedRosterSource[] }>();
     for (const row of rows) {
+      remember(row);
       const source: PlannedRosterSource = {
         kind: row.source_type,
         id: row.source_id as CanonicalId,

@@ -108,6 +108,8 @@ describe("PAP-797 Session-free Classroom Today read foundation", () => {
     const learner = await student("Learner planned Wednesday");
     const enrolled = await subscribeAndEnroll(f, learner);
     const onWednesday = await svc.projectDay({ centerId: f.centerId, localDate: day, asOfEffectiveInstant: asOf() });
+    expect(onWednesday.occurrences[0]?.roster[0]).toMatchObject({ age: 8 });
+    expect(onWednesday.occurrences[0]?.roster[0]).not.toHaveProperty("birth_year");
     expect(onWednesday.occurrences[0]?.expectedRoster).toEqual([{
       status: "CANDIDATE", studentProfileId: learner, studentDisplayName: "Learner planned Wednesday",
       sources: [{ kind: "ENROLLMENT", id: enrolled.enrollmentId,
@@ -202,4 +204,12 @@ describe("PAP-797 Session-free Classroom Today read foundation", () => {
     ]);
   });
 
+});
+
+import { rosterDetails } from "../src/modules/participation/application/roster-demographics";
+it("limits the roster to verified gender and age on the lesson date", () => {
+  const row = { student_profile_id: "a", gender: "FEMALE", birth_year: 2018, birth_month: 9, birth_day: 2 };
+  expect(rosterDetails(row, "2026-09-01")).toEqual({ gender: "FEMALE", age: 7 });
+  expect(rosterDetails(row, day)).toEqual({ gender: "FEMALE", age: 8 });
+  expect(rosterDetails({ ...row, birth_day: null, gender: null }, day)).toEqual({ gender: null, age: null });
 });
