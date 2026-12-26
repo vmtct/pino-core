@@ -32,7 +32,8 @@ export interface AddRosterInclusionInput {
   requestFingerprint: string;
 }
 
-interface InclusionRow {
+import type { RosterIdentity } from "./roster-demographics";
+interface InclusionRow extends RosterIdentity {
   id: string;
   center_id: string;
   running_class_id: string;
@@ -51,7 +52,7 @@ interface ClassRow {
 }
 const columns = [
   "i.id,i.center_id,i.running_class_id,i.local_date,i.student_profile_id,",
-  "student.display_name,i.added_by_user_id,i.reason,i.added_at,",
+  "student.gender,student.birth_year,student.birth_month,student.birth_day,student.display_name,i.added_by_user_id,i.reason,i.added_at,",
   "i.idempotency_key_hash,i.request_fingerprint",
 ].join(" ");
 const tableJoin = [
@@ -93,12 +94,14 @@ export class ClassroomRosterInclusionService {
   async list(
     runningClassId: RunningClassId,
     localDateInput: string,
+    onIdentity?: (row: RosterIdentity) => void,
   ): Promise<ClassroomRosterInclusion[]> {
     const localDate = canonicalLocalDate(localDateInput);
     const rows = (await this.db.prepare(
       "SELECT " + columns + " " + tableJoin
       + " WHERE i.running_class_id=? AND i.local_date=? ORDER BY i.added_at,i.id",
     ).bind(runningClassId, localDate).all<InclusionRow>()).results;
+    if (onIdentity) rows.forEach(onIdentity);
     return rows.map(result);
   }
 
