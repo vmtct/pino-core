@@ -84,3 +84,14 @@ No default transport, issue dispatch or automatic promotion is installed.
    Discard a non-serving candidate by withholding promotion. An unexpected
    serving change requires separate recovery authority. No traffic action is
    implemented here.
+
+### Version upload journal
+
+Use versionJournal(bucket, account, role) for reserve and record inside the
+protected operator. Supply a dedicated, retention-protected R2 binding with
+conditional create and read access. The account and Worker share a single slot
+for this rehearsal across grant changes and process restarts. Never clear it
+for a retry. A missing, unreadable or mismatched result requires independent
+provider reconciliation. Only a NON_SERVING result linked to the exact attempt
+hash completes the pair. Both entries must be retained. Neither permits release.
+Offline tests simulate R2, with no hosted binding or live authority.

@@ -113,3 +113,66 @@ for(const role of Object.keys(targets()))test(role+' multipart transport only',a
   }
   assert.equal((await x.run()).status,'NON_SERVING')
 })
+
+import {versionJournal} from './version-journal.mjs'
+function storage(){
+  const rows=new Map()
+  return {rows,async get(key){
+    if(!rows.has(key))return null
+    const raw=rows.get(key)
+    return {key,size:Buffer.byteLength(raw),text:()=>raw}
+  },async put(key,raw,options){
+    assert.deepEqual(options,{onlyIf:{etagDoesNotMatch:'*'}})
+    if(rows.has(key))return null
+    rows.set(key,raw)
+    return {key}
+  }}
+}
+function attach(bucket,role='core'){
+  const x=setup(role)
+  Object.assign(x.op,versionJournal(bucket,x.grant.account,role))
+  return x
+}
+test('only one concurrent sender per worker, even with distinct grants',async()=>{
+  const b=storage(),a=attach(b),c=attach(b)
+  c.grant.operation=old
+  const results=await Promise.allSettled([a.run(),c.run()])
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1)
+  assert.equal(a.calls()+c.calls(),1)
+  assert.equal(b.rows.size,2)
+  assert.equal(JSON.parse([...b.rows.values()][1]).releaseApproved,false)
+  await assert.rejects(attach(b).run())
+})
+test('unknown effect survives operator restart and a fresh operation id',async()=>{
+  const b=storage(),a=attach(b)
+  a.op.postVersion=()=>{throw Error('timeout')}
+  await assert.rejects(a.run(),/timeout/)
+  const c=attach(b)
+  c.grant.operation=old
+  await assert.rejects(c.run())
+  assert.equal(c.calls(),0)
+  assert.equal(b.rows.size,1)
+})
+test('missing write readback blocks sending',async()=>{
+  const b=storage(),a=attach(b)
+  b.get=async()=>null
+  await assert.rejects(a.run())
+  assert.equal(a.calls(),0)
+})
+test('one reservation per component and no raw observations in storage',async()=>{
+  const b=storage()
+  for(const role of Object.keys(targets())){
+    const a=attach(b,role)
+    a.state.privateNote=a.grant.baseline.privateNote='private-observation'
+    await a.run()
+  }
+  assert.equal(b.rows.size,8)
+  assert(![...b.rows.values()].join('').includes('private-observation'))
+})
+test('receipt cannot certify another operation',async()=>{
+  const b=storage(),a=attach(b)
+  const record=a.op.record
+  a.op.record=r=>record({...r,operation:old})
+  await assert.rejects(a.run())
+  assert.equal(b.rows.size,1)
+})
