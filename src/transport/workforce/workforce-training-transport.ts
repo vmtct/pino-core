@@ -1,3 +1,4 @@
+import { academyResults } from "./academy-results";
 import { createRequestContext } from "../../app/request-context";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
@@ -28,6 +29,11 @@ async function executeWorkforceTrainingWithPrincipal(env:Env,request:WorkforceTr
     await access.authorizeSurface(principal,"BO",{});
     const service=new WorkforceInternalTrainingService(env.DB,access);
     const method=request.method.toUpperCase(); const path=request.path.replace(/^\/+|\/+$/g,""); const body=objectBody(request.body);
+    if(env.APP_ENV==="staging" && method==="GET" && path==="academy/results"){
+      const centerId=parseCanonicalId<"center">(stringField(body.centerId));
+      await access.authorize(principal,"workforce.training.view",{centerId});
+      return ok({data:await academyResults(env.DB,centerId)},context.requestId);
+    }
     if(env.APP_ENV==="staging"&&method==="GET"&&path==="academy/feedback"){
       const centerId=parseCanonicalId<"center">(stringField(body.centerId));
       await access.authorize(principal,"workforce.training.view",{centerId});

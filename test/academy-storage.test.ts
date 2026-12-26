@@ -1,3 +1,4 @@
+import {academyResults} from '../src/transport/workforce/academy-results';
 import {env} from 'cloudflare:test';
 import {it,expect} from 'vitest';
 import {assignStaffCenter} from './helpers/workforce-center-fixture';
@@ -28,4 +29,11 @@ it('isolates Staff progress by Center, rejects cross-Center access and deduplica
   await call(center,note,id);await call(center,note,id);
   expect(await db.prepare('SELECT count(*) AS n FROM workforce_academy_feedback WHERE staff_id=? AND center_id=?').bind(staff,center).first('n')).toBe(1);
  }
+ const managerView=await academyResults(db,ids[0]!);
+ expect(managerView.staff).toEqual([{staff,name:'Academy learner'}]);
+ expect(managerView.results).toHaveLength(1);
+ expect(managerView.results[0]).toMatchObject({staff,code:'AC-00',pos:0,attempts:[]});
+ expect(managerView.modules[0]).not.toHaveProperty('slides');
+ expect(managerView.results[0]).not.toHaveProperty('state_json');
+ expect((await academyResults(db,ids[2]!)).results).toEqual([]);
 });
