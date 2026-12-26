@@ -42,3 +42,18 @@ This compares selected routing and storage fields only. Independently verify
 live domains, email, schedules, secret names, permissions, artifact provenance,
 monitoring, data recovery and Founder approval. No workflow invokes this as a
 release authority. Keep runtime receipts and credentials outside Git.
+
+## Activation evidence (PAP-3062 Production Activation Preparation)
+
+Run offline on a trusted directory with an independently pinned manifest SHA-256.
+
+    node scripts/staging-promotion/activation.mjs DIRECTORY PIN
+
+Use the synthetic fixture in activation.node-test.mjs for schema 1. The set
+identifier hashes the JSON array of release and rollback in manifest key order.
+Timestamps use Unix milliseconds. The manifest pins eight tar files and
+receipt hashes. Keep receipts, backups and real manifest data outside Git.
+Exit 2 means NO_GO. Exit 0 indicates internal consistency only. Verify
+receipt provenance, live targets, backup availability, migration history,
+freshness and Founder authorization separately. Never use this result as a
+deployment or traffic approval. Candidate CI runs synthetic tests only.
