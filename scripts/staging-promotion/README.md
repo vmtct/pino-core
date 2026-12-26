@@ -21,3 +21,24 @@ outside the repository. Never include credentials or operational data.
    SQLite test. No Worker is actually switched. For live acceptance require
    isolated Staging bindings, actual smoke results, failure injection, verified
    prior Worker versions restored, unchanged primary Staging and no Production writes.
+## PAP-3053 offline target review
+
+Run `node --test scripts/staging-promotion/*.node-test.mjs` from the Core root.
+Use Node 24. Run `node scripts/staging-promotion/targets.mjs` to print the
+expected targets. Pass a private JSON file path as the sole argument to compare
+three independent inventories, release, rollback and observed. Each inventory
+must supply core, team, founder and web. Each entry contains exactly target,
+version (Worker version UUID) and digest (lowercase SHA-256 of the retained
+artifact). Collect the observed entry from the active Worker and a verified
+receipt. Never substitute expected values for missing observations.
+
+The dedicated Founder target is a proposal. Its first installation requires
+separate approval and a verified baseline. Keep ingress closed and omit all
+cohort secrets. Do not use the prototype, IAP gateway or Staging as fallback.
+The rollback set must match the pre-release inventory. Never roll back data
+automatically. Check compatibility with the expanded schema separately.
+
+This compares selected routing and storage fields only. Independently verify
+live domains, email, schedules, secret names, permissions, artifact provenance,
+monitoring, data recovery and Founder approval. No workflow invokes this as a
+release authority. Keep runtime receipts and credentials outside Git.
