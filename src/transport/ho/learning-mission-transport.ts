@@ -1,3 +1,4 @@
+import {publishLesson,lessonRegistry,PublicationConflict,InvalidLesson} from '../../modules/learning-mission/application/lesson-registry';
 import type {FounderActorContext,RequestContext} from '../../app/request-context';
 import {AccessService} from '../../modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
@@ -19,7 +20,7 @@ interface Result{status:number;body:{data:unknown}}
 export async function dispatchFounderMission(env:Env,request:FounderRequest,actor:FounderActorContext,context:RequestContext):Promise<Result|null>{
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
- if(path!=='learning/missions'&&!/^learning\/missions\/[0-9a-f-]{36}(?:\/(?:history|tags))?$/.test(path))return null;
+ if(path!=='learning/missions'&&!/^learning\/missions\/[0-9a-f-]{36}(?:\/(?:history|tags|lesson-publication))?$/.test(path))return null;
  // Recheck the live protected role even when called below the RPC boundary.
  if(actor.actorType!=='founder'||!isCanonicalId(actor.subject)||context.actor?.actorType!=='founder'||context.actor.subject!==actor.subject)deny();
  const at=new Date().toISOString();
@@ -48,6 +49,23 @@ export async function dispatchFounderMission(env:Env,request:FounderRequest,acto
  if(segment&&!isCanonicalId(segment))throw new DomainError({code:ErrorCode.InvalidInput,message:'MISSION_ID_INVALID',category:'validation',httpStatus:400});
  const detail=segment?parseCanonicalId<'learning_mission'>(segment):null;
  try{
+  if(detail&&path.endsWith('/lesson-publication')){
+   if(env.APP_ENV!=='staging'||context.environment!=='staging'||!env.LESSON_CONTENT||url.origin!=='https://local.invalid'||url.search||url.hash)deny();
+   if(method!=='POST'&&method!=='GET')throw new MissionDefinitionError('MISSION_METHOD_NOT_ALLOWED');
+   await access.authorize(principal,'learning.mission.manage',{});
+   const bucket=env.LESSON_CONTENT;
+   if(method==='GET'){
+    const pin=(await lessonRegistry(bucket)).entries.get(detail);
+    return {status:200,body:{data:pin?{missionId:detail,revision:pin.revision,version:pin.version,code:pin.code,sha256:pin.sha256}:null}};
+   }
+   if(!key||key.length>120)throw new InvalidLesson();
+   const data=await publishLesson(bucket,detail,actor.subject,body,async pin=>{
+    await access.authorize(principal,'learning.mission.manage',{});
+    const row=await service.get(actorContext,detail);
+    return !!row&&row.status==='ACTIVE'&&row.version===pin.version&&row.code===pin.code;
+   });
+   return {status:200,body:{data}};
+  }
   if(detail&&tags){
    if(context.environment!=='staging'&&context.environment!=='development')deny();
    if(env.APP_ENV!==context.environment||url.origin!=='https://local.invalid'||url.search||url.hash)
@@ -108,6 +126,12 @@ export async function dispatchFounderMission(env:Env,request:FounderRequest,acto
   }
   throw new MissionDefinitionError('MISSION_METHOD_NOT_ALLOWED');
  }catch(error){
+  if(error instanceof InvalidLesson||error instanceof PublicationConflict){
+   const conflict=error instanceof PublicationConflict;
+   throw new DomainError({code:conflict?ErrorCode.Conflict:ErrorCode.InvalidInput,
+    category:conflict?'conflict':'validation',httpStatus:conflict?409:400,
+    message:conflict?'LESSON_PUBLICATION_CONFLICT':'LESSON_PUBLICATION_INVALID'});
+  }
   if(error instanceof TagAssociationError){
    const status=error.httpStatus;
    throw new DomainError({

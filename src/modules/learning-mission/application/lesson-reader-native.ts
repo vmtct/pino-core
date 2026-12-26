@@ -1,3 +1,4 @@
+import {lessonRegistry} from './lesson-registry';
 import {readNativeLesson} from './native-lesson-content';
 import type {RequestContext} from '../../../app/request-context';
 import type {AccessService} from '../../access-control/application/access-service';
@@ -62,6 +63,8 @@ export function createPublishedLessonReader(deps:Shared,bucket:Pick<R2Bucket,'ge
     const row=await deps.db.prepare("SELECT name FROM learning_missions WHERE id=? AND code=? AND version=? AND status='ACTIVE'")
      .bind(pin.missionId,pin.code,pin.version).first<{name:string}>();
     if(!row)return null;
+    const current=(await lessonRegistry(bucket)).entries.get(pin.missionId);
+    if(!current||current.sha256!==pin.sha256||current.revision!==pin.revision)return null;
     return {...pin,title:row.name,assignmentId:r.assignmentId,assignmentVersion:a.version,admitted:true};
    });
    return {document,headers:{'cache-control':'private, no-store','x-content-type-options':'nosniff'}};

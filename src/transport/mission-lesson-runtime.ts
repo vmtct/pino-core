@@ -1,3 +1,4 @@
+import {lessonRegistry} from '../modules/learning-mission/application/lesson-registry';
 /** PAP-2524: private Staging QA lesson runtime. Default off, exact fixture, separate ACL. */
 import {editorTarget,readerTarget} from './mission-lesson-pilots';
 import type {RequestContext} from '../app/request-context';
@@ -36,7 +37,12 @@ export async function dispatchMissionLessonRuntime(surface:'BO'|'TOS',env:Runtim
  if(!isLessonNamespace(surface,request))return null;
  if(surface==='TOS'&&env.APP_ENV==='staging'&&ctx.environment==='staging'){
   const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
-  const pin=publishedLessons.find(x=>url.searchParams.getAll('missionId').includes(x.missionId));
+  const ids=url.searchParams.getAll('missionId');
+  if(ids.length>1)return missing(ctx);
+  const id=ids[0];
+  if(id&&(!env.LESSON_CONTENT||ctx.actor?.actorType!=='user'||ctx.actor.support||ctx.actor.actorId!==principal.userId||!principal.staffMemberId))return missing(ctx);
+  const pin=id&&env.LESSON_CONTENT?(await lessonRegistry(env.LESSON_CONTENT).catch(()=>null))?.entries.get(id):undefined;
+  if(id&&!pin&&(!env.LESSON_M2_QA_MISSION||id!==env.LESSON_M2_QA_MISSION))return missing(ctx);
   if(pin){
    if(!env.LESSON_CONTENT||url.searchParams.getAll('missionId').length!==1)return missing(ctx);
    const reader=createPublishedLessonReader({
@@ -78,35 +84,3 @@ export async function dispatchMissionLessonRuntime(surface:'BO'|'TOS',env:Runtim
  });
  return await dispatchCoreMissionLessonRpcCandidate(reader,ctx,principal,request)??missing(ctx);
 }
-
-// PMS serial 3. Only verified revisions, no private content or learner identity in source.
-const publishedLessons=[
-  {
-    "missionId": "01a2ab8a-9145-731b-983c-e6f983ef2538",
-    "code": "AC-FIX-VER-CHR-M1-02",
-    "version": 1,
-    "revision": 1,
-    "sha256": "3e06695203d132543793ba41df4e9709e4a74338ed3bb0100c659c545ab40131"
-  },
-  {
-    "missionId": "01a2ab8a-976e-726a-acba-1f702d233ebb",
-    "code": "AC-FIX-VER-CHR-M1-03",
-    "version": 1,
-    "revision": 1,
-    "sha256": "6f6532661afe3d4a42a917b60e1f0d30885f5ead4c25cb91fba3d1774bdae3c7"
-  },
-  {
-    "missionId": "01a29290-ac79-7b5c-8515-b03336b59b57",
-    "code": "AC-FIX-VER-CHR-M1-01",
-    "version": 2,
-    "revision": 1,
-    "sha256": "8fba5cdf0f9d91f37ef4690ffbdc400342fb2c595a50c9f8f845734e5499f781"
-  },
-  {
-    "missionId": "01a29290-aa48-7f99-8880-5fec047644df",
-    "code": "AC-EL-VER-E01",
-    "version": 2,
-    "revision": 1,
-    "sha256": "b25d3d65ee5021a6bb8350d28a7d4485c1b58a6252ef33fb36cd6d07b4529c04"
-  }
-];
