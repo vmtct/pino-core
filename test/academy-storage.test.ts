@@ -1,3 +1,4 @@
+import {executeWorkforceTrainingAsPrincipal} from '../src/transport/workforce/workforce-training-transport';
 import {academyResults} from '../src/transport/workforce/academy-results';
 import {env} from 'cloudflare:test';
 import {it,expect} from 'vitest';
@@ -12,7 +13,7 @@ it('isolates Staff progress by Center, rejects cross-Center access and deduplica
  await db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,'Academy learner','active',?,?)").bind(staff,at,at).run();
  const ids=[createCanonicalId<'center'>(),createCanonicalId<'center'>(),createCanonicalId<'center'>()];
  for(const id of ids)await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,'Academy','Asia/Ho_Chi_Minh','active',?,?)").bind(id,'ac-'+id,at,at).run();
- const {userId}=await assignStaffCenter(db,staff,ids[0]!);
+ const {userId,roleId}=await assignStaffCenter(db,staff,ids[0]!);
  await assignStaffCenter(db,staff,ids[1]!);
  const who:AccessPrincipal={staffMemberId:staff,userId:parseCanonicalId<'access_user'>(userId),externalProvider:'local_password',externalSubject:userId,email:'training@example.test'};
  const access={authorize:(_p:AccessPrincipal,k:string)=>{expect(['workforce.training.view_self','workforce.training.progress_self']).toContain(k);return Promise.resolve()}};
@@ -29,6 +30,15 @@ it('isolates Staff progress by Center, rejects cross-Center access and deduplica
   await call(center,note,id);await call(center,note,id);
   expect(await db.prepare('SELECT count(*) AS n FROM workforce_academy_feedback WHERE staff_id=? AND center_id=?').bind(staff,center).first('n')).toBe(1);
  }
+ // A Center-only Manager must pass both independent checks on the same Center.
+ const read=(centerId:string)=>executeWorkforceTrainingAsPrincipal({...env,APP_ENV:'staging'} as Env,{method:'GET',path:'academy/results',body:{centerId}},who);
+ for(const [key,domain] of [['team.bo.access','team'],['workforce.training.view','workforce']] as const){
+  await db.prepare("INSERT OR IGNORE INTO access_permissions(id,permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,created_at,updated_at) VALUES(?,?,?,'QA','QA','read','BO',?,?,?)").bind(createCanonicalId(),key,domain,JSON.stringify(['CENTER']),at,at).run();
+  await db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key=?").bind(roleId,at,key).run();
+  if(key==='team.bo.access')expect((await read(ids[0]!)).status).toBe(403);
+ }
+ expect((await read(ids[0]!)).status).toBe(200);
+ expect((await read(ids[1]!)).status).toBe(403);
  const managerView=await academyResults(db,ids[0]!);
  expect(managerView.staff).toEqual([{staff,name:'Academy learner'}]);
  expect(managerView.results).toHaveLength(1);
