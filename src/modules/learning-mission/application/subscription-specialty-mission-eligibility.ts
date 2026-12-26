@@ -145,3 +145,32 @@ export async function prepareSubscriptionSpecialtyMissionWriteGuard(
  return db.prepare(guardSql).bind(scope.centerId,scope.studentId,scope.pathProgramId,scope.localDate,
   JSON.stringify([missionId]),snapshot,missionId,scope.pathProgramId);
 }
+
+// PAP-2917 · R6 pilot. Only the two already active Fixed missions are eligible.
+// PMS draft stages and unrelated subscription grants never become entitlements.
+const pilot = {
+ path:"01a03c6e-cc58-78f3-aa4f-3e9b3ac2afe2",
+ specialty:"01a2a81e-4c78-70be-baf7-f9fe58cea138",
+ stages:[
+  {id:"01a2ab8a-9145-731b-983c-e6f983ef2538",code:"AC-FIX-VER-CHR-M1-02",goal:"Đo và so sánh hai tương quan tỷ lệ theo mục tiêu tạo hình."},
+  {id:"01a2ab8a-976e-726a-acba-1f702d233ebb",code:"AC-FIX-VER-CHR-M1-03",goal:"Ghi nhận hướng lực, nhịp dáng trong phác nhanh."}
+ ]
+} as const;
+
+export async function readPilotStages(db:D1Database,scope:{centerId:string;studentId:string;localDate:string;teachingContextKey:string;runningClassId:string},
+ rows:readonly {missionId:string;missionCodeSnapshot:string;contextKey:string;status:string;studentId:string;centerId:string}[]){
+ const selected=pilot.stages.filter(s=>rows.some(r=>r.status==="ASSIGNED"&&r.contextKey===scope.teachingContextKey&&
+  r.studentId===scope.studentId&&r.centerId===scope.centerId&&r.missionId===s.id&&r.missionCodeSnapshot===s.code));
+ if(!selected.length)return [];
+ const course=await db.prepare("SELECT path_program_id FROM running_classes WHERE id=? AND center_id=?")
+  .bind(scope.runningClassId,scope.centerId).first<{path_program_id:string}>();
+ if(course?.path_program_id!==pilot.path)return [];
+ const verified={...scope,pathProgramId:pilot.path};
+ const evidence=await readEvidence(db,verified,selected.map(s=>s.id));
+ return selected.flatMap(s=>{
+  const exact=evidence.filter(e=>e.mission_id===s.id&&e.specialty_id===pilot.specialty&&e.code===s.code);
+  if(!projectGates(verified,[s.id],exact)[0]?.specialtyAvailable)return [];
+  return [{missionId:s.id,code:s.code,specialtyCode:"J02-C1",title:"Vẽ dàn nhân vật truyện tranh",goal:s.goal,
+   stage:pilot.stages.findIndex(x=>x.id===s.id)+1,stageCount:pilot.stages.length}];
+ });
+}

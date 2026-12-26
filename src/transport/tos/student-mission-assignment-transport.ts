@@ -1,3 +1,4 @@
+import {readPilotStages} from "../../modules/learning-mission/application/subscription-specialty-mission-eligibility";
 import {lessonRegistry} from '../../modules/learning-mission/application/lesson-registry';
 import type {RequestContext} from '../../app/request-context';
 import type {AccessService} from '../../modules/access-control/application/access-service';
@@ -92,9 +93,15 @@ export async function dispatchTosStudentMissionAssignments(
    const rows=await service.list(ctx,scope.centerId,{studentId:scope.studentId,limit,offset,
     ...(body.status===undefined?{}:{status:body.status})});
    if(env.APP_ENV!=='staging'||ctx.environment!=='staging'||!env.LESSON_CONTENT||!rows.some(r=>r.status==='ASSIGNED'))return ok(rows);
-   const registry=await lessonRegistry(env.LESSON_CONTENT).catch(()=>null);
-   return ok(rows.map(row=>row.status==='ASSIGNED'&&registry?.entries.has(row.missionId)
-    ?{...row,lessonAvailable:true}:row));
+   const [registry,stages]=await Promise.all([
+    lessonRegistry(env.LESSON_CONTENT).catch(()=>null),
+    readPilotStages(env.DB,scope,rows).catch(()=>[]),
+   ]);
+   return ok(rows.map(row=>{
+    if(row.status!=='ASSIGNED')return row;
+    const pathway=row.contextKey===scope.teachingContextKey&&stages.find(s=>s.missionId===row.missionId&&s.code===row.missionCodeSnapshot);
+    return {...row,...(registry?.entries.has(row.missionId)?{lessonAvailable:true}:{}),...(pathway?{pathway}:{})};
+   }));
   }
   if(!Number.isSafeInteger(body.expectedVersion)||(create?body.expectedVersion!==0:(body.expectedVersion as number)<1))
    return invalid('Expected assignment version required');
