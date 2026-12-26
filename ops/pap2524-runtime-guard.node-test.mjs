@@ -30,7 +30,7 @@ test('default-off, unsupported actor, alternate assignment and POST do not reach
 });
 
 test('Published Staging missions require private storage even with legacy provider configured',async()=>{
- for(const missionId of ["01a2ab8a-9145-731b-983c-e6f983ef2538","01a2ab8a-976e-726a-acba-1f702d233ebb",'01a29290-ac79-7b5c-8515-b03336b59b57','01a29290-aa48-7f99-8880-5fec047644df']){
+ for(const missionId of ["01a2aff3-3b2c-774c-b13d-e7ac99c50e93","01a2aff3-3ddf-75f6-908c-776e957cc02d","01a2aff3-4075-780a-b822-2dc2d1b93ba6","01a2aff3-4323-79d9-b879-2d1f71b443d9","01a2aff3-459d-7d1f-bd1d-bf68dd1206ff","01a2aff3-47fb-7f3d-93cc-b7446d77c353","01a2aff3-4aa1-70fc-911e-46ec9af7d616","01a2aff3-4d13-7387-b57e-1662d81f0b36","01a2aff3-4fa5-7847-89c8-b37da957fc00","01a2aff3-5236-79a1-9ac2-246e5b74a16c","01a2ab8a-9145-731b-983c-e6f983ef2538","01a2ab8a-976e-726a-acba-1f702d233ebb",'01a29290-ac79-7b5c-8515-b03336b59b57','01a29290-aa48-7f99-8880-5fec047644df']){
   const request={method:'GET',path:base+'?missionId='+missionId};
   assert.equal((await dispatchMissionLessonRuntime('TOS',env,ctx,access,staff,request)).status,404);
   const support={...ctx,actor:{...ctx.actor,support:{}}};

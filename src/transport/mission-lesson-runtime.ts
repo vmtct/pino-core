@@ -82,6 +82,76 @@ export async function dispatchMissionLessonRuntime(surface:'BO'|'TOS',env:Runtim
 // PMS serial 3. Only verified revisions, no private content or learner identity in source.
 const publishedLessons=[
   {
+    "missionId": "01a2aff3-3b2c-774c-b13d-e7ac99c50e93",
+    "code": "AC-FIX-VER-CHR-F1",
+    "version": 1,
+    "revision": 1,
+    "sha256": "ca3a7188512f22533bf27d64133dcc2f873488b4f236fb5447450e59d722909e"
+  },
+  {
+    "missionId": "01a2aff3-3ddf-75f6-908c-776e957cc02d",
+    "code": "AC-FIX-VER-CHR-M2-01",
+    "version": 1,
+    "revision": 1,
+    "sha256": "8e97c2f62f10cc341224fe703ec2c3779b807e561f79cf537835da26deb5477a"
+  },
+  {
+    "missionId": "01a2aff3-4075-780a-b822-2dc2d1b93ba6",
+    "code": "AC-FIX-VER-CHR-M2-03",
+    "version": 1,
+    "revision": 1,
+    "sha256": "800a58c328f340592329a9de32eee8173756df756c106e96813d61ccbf798cc8"
+  },
+  {
+    "missionId": "01a2aff3-4323-79d9-b879-2d1f71b443d9",
+    "code": "AC-FIX-VER-CHR-M2-04",
+    "version": 1,
+    "revision": 1,
+    "sha256": "7e1b3bcace300ee5636fbc6a1bb2c402fb834ce1fde75e4607cf8ef75fb1f8b9"
+  },
+  {
+    "missionId": "01a2aff3-459d-7d1f-bd1d-bf68dd1206ff",
+    "code": "AC-FIX-VER-CHR-F2",
+    "version": 1,
+    "revision": 1,
+    "sha256": "00aa20f646a661e48b394e6aceabf1b767884ceb7e98c9aa42be2c2be2e20e28"
+  },
+  {
+    "missionId": "01a2aff3-47fb-7f3d-93cc-b7446d77c353",
+    "code": "AC-FIX-CHR-CHR-M1-02",
+    "version": 1,
+    "revision": 1,
+    "sha256": "c65366639d670150f0bd460220e7aaa52f175f54e181c7dd25d6f352d7c4d28c"
+  },
+  {
+    "missionId": "01a2aff3-4aa1-70fc-911e-46ec9af7d616",
+    "code": "AC-FIX-VER-CHR-M1-05",
+    "version": 1,
+    "revision": 1,
+    "sha256": "bf3b5e14fae34a55ee2460bc812a39d3018b8ce8d95c88c54a7b1f7aa63968db"
+  },
+  {
+    "missionId": "01a2aff3-4d13-7387-b57e-1662d81f0b36",
+    "code": "AC-FIX-CHR-CHR-M2-01",
+    "version": 1,
+    "revision": 1,
+    "sha256": "41d6614369c1b59be51d90f40353f68b2031a9576c780ad9089345e363150545"
+  },
+  {
+    "missionId": "01a2aff3-4fa5-7847-89c8-b37da957fc00",
+    "code": "AC-FIX-VER-CHR-M2-02",
+    "version": 1,
+    "revision": 1,
+    "sha256": "8b971e2ca874711ed70c7407d436fed2e0562b8a26d1252ab13497500460ca4c"
+  },
+  {
+    "missionId": "01a2aff3-5236-79a1-9ac2-246e5b74a16c",
+    "code": "AC-FIX-CHR-CHR-M2-04",
+    "version": 1,
+    "revision": 1,
+    "sha256": "c6920d779049b9dc0c4c44a8eabc007e6fdc94cb613e96d69a678abcef16174b"
+  },
+  {
     "missionId": "01a2ab8a-9145-731b-983c-e6f983ef2538",
     "code": "AC-FIX-VER-CHR-M1-02",
     "version": 1,
