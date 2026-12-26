@@ -19,7 +19,7 @@ test('historical duplicate and future dates',()=>{
  assert(!preview(h,{...facts,overlapping:true}).allowed)
 })
 test('immutable draft, stale write, replay, no publication',async()=>{
- const map=new Map(),b={get:async k=>map.has(k)?new Response(map.get(k)):null,put:async(k,v,o)=>{assert.equal(o.onlyIf.etagDoesNotMatch,'*');if(map.has(k))return null;map.set(k,v);return {}}}
+ const map=new Map(),b={get:async k=>map.has(k)?new globalThis.Response(map.get(k)):null,put:async(k,v,o)=>{assert.equal(o.onlyIf.etagDoesNotMatch,'*');if(map.has(k))return null;map.set(k,v);return {}}}
  const d={missionCode:'LP-01',lessonCode:'GA-LP-01',sourceRevision:1,expectedRevision:0,sections:['Checklist nhiệm vụ','Mở rộng','Mục tiêu','Yêu cầu nhiệm vụ','Chuẩn bị','Hướng dẫn','Nghiệm thu','Nguồn học thuật và lưu ý triển khai'].map(heading=>({heading,markdown:'- [ ] work'}))}
  const save=(x,env='staging')=>appendDraft(b,{...d,...x},'founder',env)
  await assert.rejects(save({},'production'));await assert.rejects(save({missionCode:'../bad'}));await assert.rejects(save({sections:[]}))
