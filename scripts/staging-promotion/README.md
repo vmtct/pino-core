@@ -57,3 +57,30 @@ Exit 2 means NO_GO. Exit 0 indicates internal consistency only. Verify
 receipt provenance, live targets, backup availability, migration history,
 freshness and Founder authorization separately. Never use this result as a
 deployment or traffic approval. Candidate CI runs synthetic tests only.
+
+
+## PAP-3082 Protected version-only upload and isolation gates
+
+The operator must come from a separately admitted protected runner. Candidate
+CI tests the interface with synthetic grants. It holds no provider credentials.
+No default transport, issue dispatch or automatic promotion is installed.
+
+1. Pin the independent manifest digest, exact GitHub artifacts, protected
+   account, target, profile hash, module digests and rollback receipt. Verify
+   provenance and CI outside the package. Reject expiry and drift.
+2. Observe the actual serving version and all ingress before reserving.
+   Missing Founder requires a separate empty Worker with workers.dev and
+   version previews disabled, no routes, no domains and admission disabled.
+   Web requires preview closure while preserving its existing workers.dev
+   setting. Re-read independently and bind a new grant after either change.
+3. Call uploadOne with a durable single-use reserve and exact per-role grant.
+   Use sendPacket only with a credential-scoped POST adapter, a safe in-memory
+   module reader and independently attested asset ticket for frontend bundles.
+   Verify inherited bindings against the active environment before admission.
+   Never write asset tickets or secrets to receipts.
+4. Independently verify the uploaded module, bindings and assets in readVersion.
+   Observe the serving identity again. On any error after reservation, stop,
+   retain the operation as unresolved and reconcile before another attempt.
+   Discard a non-serving candidate by withholding promotion. An unexpected
+   serving change requires separate recovery authority. No traffic action is
+   implemented here.
