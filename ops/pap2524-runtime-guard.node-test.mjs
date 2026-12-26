@@ -30,11 +30,11 @@ test('default-off, unsupported actor, alternate assignment and POST do not reach
 });
 
 test('Published Staging missions require private storage even with legacy provider configured',async()=>{
- for(const missionId of ["01a2ab8a-9145-731b-983c-e6f983ef2538","01a2ab8a-976e-726a-acba-1f702d233ebb",'01a29290-ac79-7b5c-8515-b03336b59b57','01a29290-aa48-7f99-8880-5fec047644df']){
+ for(const missionId of ["01900000-0000-7000-8000-000000000012"]){
   const request={method:'GET',path:base+'?missionId='+missionId};
   assert.equal((await dispatchMissionLessonRuntime('TOS',env,ctx,access,staff,request)).status,404);
   const support={...ctx,actor:{...ctx.actor,support:{}}};
-  await assert.rejects(dispatchMissionLessonRuntime('TOS',{...env,LESSON_CONTENT:{}},support,access,staff,
-   {method:'GET',path:base+'?'+new URLSearchParams({missionId,centerId:id(1),studentId:id(8),runningClassId:id(9),localDate:'2026-12-24',teachingContextKey:id(9)+':2026-12-24'})}));
+  assert.equal((await dispatchMissionLessonRuntime('TOS',{...env,LESSON_CONTENT:{get:async()=>assert.fail("support cannot read registry")}},support,access,staff,
+   {method:'GET',path:base+'?'+new URLSearchParams({missionId,centerId:id(1),studentId:id(8),runningClassId:id(9),localDate:'2026-12-24',teachingContextKey:id(9)+':2026-12-24'})})).status,404);
  }
 });

@@ -120,7 +120,7 @@ test('PMS private Reader enforces assignment, ACL and active version without a p
   const data={schema:'pino.lesson/1',missionId:M,code:'AC',version:1,revision:1,sections:Array.from({length:8},(_,i)=>({heading:String(i),markdown:'- [ ] A',checklist:['A']}))};
   const raw=JSON.stringify(data),sha256=(await import('node:crypto')).createHash('sha256').update(raw).digest('hex');
   let gets=0;
-  const reader=createPublishedLessonReader(x.deps,{get:async()=>{gets++;return {size:raw.length,text:async()=>raw}}},{...data,sha256});
+  const reader=createPublishedLessonReader(x.deps,{get:async key=>{if(key==="lessons/registry/v1.json")return {etag:"one",size:200,json:async()=>({schema:"pino.lesson-registry/1",entries:[{...data,sha256}]})};gets++;return {size:raw.length,text:async()=>raw}}},{...data,sha256});
   const read=()=>dispatchCoreMissionLessonCandidate(reader,{...ctx,environment:'staging'},principal,{path:route(),method:'GET'}).catch(e=>e);
   const result=await read();
   assert.equal(result.status,200);assert.equal((await result.json()).data.blocks.length,16);

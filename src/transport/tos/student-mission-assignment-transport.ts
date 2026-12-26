@@ -1,3 +1,4 @@
+import {lessonRegistry} from '../../modules/learning-mission/application/lesson-registry';
 import type {RequestContext} from '../../app/request-context';
 import type {AccessService} from '../../modules/access-control/application/access-service';
 import type {AccessPrincipal,StaffMemberAccessProof} from '../../modules/access-control/domain/types';
@@ -88,8 +89,12 @@ export async function dispatchTosStudentMissionAssignments(
    if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>10000)
     return invalid('Invalid assignment page');
    if(body.status!==undefined&&body.status!=='ASSIGNED'&&body.status!=='CANCELLED')return invalid('Invalid assignment status');
-   return ok(await service.list(ctx,scope.centerId,{studentId:scope.studentId,limit,offset,
-    ...(body.status===undefined?{}:{status:body.status})}));
+   const rows=await service.list(ctx,scope.centerId,{studentId:scope.studentId,limit,offset,
+    ...(body.status===undefined?{}:{status:body.status})});
+   if(env.APP_ENV!=='staging'||ctx.environment!=='staging'||!env.LESSON_CONTENT||!rows.some(r=>r.status==='ASSIGNED'))return ok(rows);
+   const registry=await lessonRegistry(env.LESSON_CONTENT).catch(()=>null);
+   return ok(rows.map(row=>row.status==='ASSIGNED'&&registry?.entries.has(row.missionId)
+    ?{...row,lessonAvailable:true}:row));
   }
   if(!Number.isSafeInteger(body.expectedVersion)||(create?body.expectedVersion!==0:(body.expectedVersion as number)<1))
    return invalid('Expected assignment version required');
