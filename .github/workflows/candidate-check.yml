@@ -1,0 +1,49 @@
+name: Isolated candidate validation
+on:
+  pull_request:
+    paths: ['.github/workflows/candidate-check.yml', 'scripts/pap3048-*', 'worker.candidate.ts', 'lib/candidate-images.ts']
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund
+      - run: node --test scripts/pap3048-profile.node-test.mjs
+      - name: Package without runtime access
+        id: seal
+        run: |
+          set -euo pipefail
+          test -z "${CLOUDFLARE_API_TOKEN:-}"
+          root="$RUNNER_TEMP/sealed"
+          mkdir -p "$root/worker" "$root/assets" "$RUNNER_TEMP/receipt"
+          echo '{"name":"offline-candidate","main":"src/index.ts","compatibility_date":"2026-08-13","compatibility_flags":["nodejs_compat"],"workers_dev":false,"preview_urls":false}' > isolated.json
+          ./node_modules/.bin/wrangler deploy --dry-run --config isolated.json --outdir "$RUNNER_TEMP/offline"
+          cp "$RUNNER_TEMP"/offline/*.js "$root/worker/worker.candidate.js"
+          cp scripts/pap3048-profile.mjs "$root/worker/"
+          test -z "$(find "$root" ! -type f ! -type d -print -quit)"
+          module=$(sha256sum "$root/worker/worker.candidate.js" | cut -d' ' -f1)
+          cd "$RUNNER_TEMP/receipt"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --hard-dereference -cf candidate.tar -C "$root" worker assets
+          digest=$(sha256sum candidate.tar | cut -d' ' -f1)
+          mv candidate.tar "$digest.tar"
+          jq -n --arg digest "$digest" --arg moduleHash "$module" --arg commit "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg repository "$GITHUB_REPOSITORY" '{schema:1,repository:$repository,commit:$commit,run:$run,attempt:$attempt,digest:$digest,module:$moduleHash,releaseApproved:false}' > identity.json
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-candidate-${{ steps.seal.outputs.digest }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/receipt/
+          retention-days: 30
+          if-no-files-found: error

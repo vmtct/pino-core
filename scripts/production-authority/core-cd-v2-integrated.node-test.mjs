@@ -33,8 +33,9 @@ test('pinned workflow census exactly regenerates all source files',()=>{
  const dir=new URL('../../.github/workflows/',import.meta.url);
  const files=readdirSync(dir,{withFileTypes:true}).filter(x=>x.isFile()).map(x=>({name:x.name,bytes:read('.github/workflows/'+x.name)}));
  // Preserve the historical baseline; pin later credential workflows and the exact Staging-only identity writers for gifts and class closing.
- const addedNames=new Set(['core-cdv2-m4-bootstrap.yml','core-cdv2-m4c-rehearsal.yml','core-cdv2-m4c-user-auth-check.yml','core-cdv2-m4c-policy-review.yml','core-cdv2-m4c-scoped-qualification.yml','pap2768-gift-staging-identity.yml','pap3015-closing-staging-identities.yml']);
- assert.equal(files.length,178);
+ // PAP-3048: retain the offline workflow's actual classifier and pin its exact bytes.
+ const addedNames=new Set(['candidate-check.yml','core-cdv2-m4-bootstrap.yml','core-cdv2-m4c-rehearsal.yml','core-cdv2-m4c-user-auth-check.yml','core-cdv2-m4c-policy-review.yml','core-cdv2-m4c-scoped-qualification.yml','pap2768-gift-staging-identity.yml','pap3015-closing-staging-identities.yml']);
+ assert.equal(files.length,179);
  const added=files.filter(f=>addedNames.has(f.name));
  const inv=buildWorkflowInventory('d19408beaf13deaa66b873160b38f27dbabd7eb2',files.filter(f=>!addedNames.has(f.name)));
  assert.equal(inv.rows.length,171);
@@ -52,6 +53,7 @@ test('pinned workflow census exactly regenerates all source files',()=>{
   ? {...row,sha256:'aff2de9034b26228b402b0d7f7ab8e6556eb1a97bedea0359faeacaa62436b77'} : row);
  assert.deepEqual(inv,{...baseline,rows:expectedRows});
  assert.deepEqual(buildWorkflowInventory(S(),added).rows,[
+  {name:'candidate-check.yml',sha256:'5955c88c298599907a3928f3b423d8eb1f76c5e8eae455708683c0b3b12779ea',tags:['EFFECT'],reviewClass:'UNCLASSIFIED_REVIEW'},
   {name:'core-cdv2-m4-bootstrap.yml',sha256:'283861d1ac2b423fecdc43dc8aecda583ee46284b155b62cb6a546b48524b612',tags:['EFFECT','INDIRECT'],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'core-cdv2-m4c-policy-review.yml',sha256:'2155e66ee8aadf3709a3c1495f7aca005120bfaad1dc2d8c47f7b062c1da6890',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'core-cdv2-m4c-rehearsal.yml',sha256:'66aa1239acc94e94fcb08bfcfe466ad8ef4db101ea36eb1ce7fe2b7fd0a908d9',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
