@@ -26,7 +26,8 @@
           "name": "Ba dáng nhảy qua vũng nước",
           "sessions": 1
         }
-      ]
+      ],
+      "optional": false
     },
     {
       "id": "st-J02-C1-ROOT-SUP-CHR-M2-01",
@@ -42,7 +43,8 @@
           "name": "Sinh vật lai",
           "sessions": 2
         }
-      ]
+      ],
+      "optional": false
     },
     {
       "id": "st-J02-C1-ROOT-SUP-CHR-M2-03",
@@ -58,7 +60,8 @@
           "name": "Leo cây và giữ thăng bằng",
           "sessions": 2
         }
-      ]
+      ],
+      "optional": false
     },
     {
       "id": "st-J02-C1-ROOT-SUP-CHR-M2-06",
@@ -74,7 +77,8 @@
           "name": "Chiếc lá bay qua cửa sổ",
           "sessions": 2
         }
-      ]
+      ],
+      "optional": false
     },
     {
       "id": "st-J02-C1-ROOT-CHR-F3",
@@ -90,7 +94,8 @@
           "name": "Đội cứu hộ qua cầu dây",
           "sessions": 4
         }
-      ]
+      ],
+      "optional": false
     }
   ]
 }

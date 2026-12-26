@@ -1,4 +1,4 @@
-import roadmap from "./J02-C1-R6.staging.json";
+import {current} from "./pathway-registry";
 /** PAP-1494 / PAP-1491 SPEC-UNLOCK, approved PAP-1783.
  * Internal read-only adapter. Caller MUST already prove the staff, roster,
  * Center and actual occurrence Path/date. This is NOT a route or write permit.
@@ -29,7 +29,7 @@ const validDate=(date:string)=>/^\d{4}-\d{2}-\d{2}$/.test(date)&&
 // One statement, one read snapshot; no cross-subscription OR and no SQL writes.
 // The active-subscription count is independent of whether a grant exists.
 // Retain an unlinked active/READY mission (it is locked, not hidden).
-const evidenceSql = [
+const subscriptionSql = [
  "WITH scope AS (SELECT ? center_id, ? student_id, ? path_id, ? local_date),",
  "eligible_subs AS (SELECT s.id FROM subscriptions s CROSS JOIN scope q",
  " JOIN centers c ON c.id=s.center_id AND c.status='active'",
@@ -40,6 +40,8 @@ const evidenceSql = [
  " AND EXISTS (SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=s.student_profile_id AND a.center_id=s.center_id)),",
  "sub_count AS (SELECT COUNT(*) n FROM eligible_subs),",
  "singleton AS (SELECT id FROM eligible_subs WHERE (SELECT n FROM sub_count)=1)",
+].join(" ");
+const evidenceSql = [subscriptionSql,
  " SELECT m.id mission_id,m.code,m.name,m.level,(SELECT n FROM sub_count) subscription_count,",
  " v2.id specialty_id,g.effective_from_local_date grant_start,pr.prerequisite_specialty_id prerequisite_id,",
  " CASE WHEN pre.id IS NOT NULL AND pg.completed=1 AND pg.effective_from_local_date<=q.local_date",
@@ -147,31 +149,23 @@ export async function prepareSubscriptionSpecialtyMissionWriteGuard(
   JSON.stringify([missionId]),snapshot,missionId,scope.pathProgramId);
 }
 
-// PAP-2917 · R6 pilot. Only the two already active Fixed missions are eligible.
-// PMS draft stages and unrelated subscription grants never become entitlements.
-const pilot = {
- path:"01a03c6e-cc58-78f3-aa4f-3e9b3ac2afe2",
- specialty:"01a2a81e-4c78-70be-baf7-f9fe58cea138",
- stages:[
-  {id:"01a2ab8a-9145-731b-983c-e6f983ef2538",code:"AC-FIX-VER-CHR-M1-02",goal:"Đo và so sánh hai tương quan tỷ lệ theo mục tiêu tạo hình."},
-  {id:"01a2ab8a-976e-726a-acba-1f702d233ebb",code:"AC-FIX-VER-CHR-M1-03",goal:"Ghi nhận hướng lực, nhịp dáng trong phác nhanh."}
- ]
-} as const;
-
-export async function readPilotStages(db:D1Database,scope:{centerId:string;studentId:string;localDate:string;teachingContextKey:string;runningClassId:string},
- rows:readonly {missionId:string;missionCodeSnapshot:string;contextKey:string;status:string;studentId:string;centerId:string}[]){
- const selected=pilot.stages.filter(s=>rows.some(r=>r.status==="ASSIGNED"&&r.contextKey===scope.teachingContextKey&&
-  r.studentId===scope.studentId&&r.centerId===scope.centerId&&r.missionId===s.id&&r.missionCodeSnapshot===s.code));
- if(!selected.length)return [];
- const course=await db.prepare("SELECT path_program_id FROM running_classes WHERE id=? AND center_id=?")
-  .bind(scope.runningClassId,scope.centerId).first<{path_program_id:string}>();
- if(course?.path_program_id!==pilot.path)return [];
- const verified={...scope,pathProgramId:pilot.path};
- const evidence=await readEvidence(db,verified,selected.map(s=>s.id));
- return selected.flatMap(s=>{
-  const exact=evidence.filter(e=>e.mission_id===s.id&&e.specialty_id===pilot.specialty&&e.code===s.code);
-  if(!projectGates(verified,[s.id],exact)[0]?.specialtyAvailable)return [];
-  return [{missionId:s.id,code:s.code,roadmap,specialtyCode:roadmap.specialty,title:roadmap.title,goal:s.goal,
-   stage:pilot.stages.findIndex(x=>x.id===s.id)+1,stageCount:pilot.stages.length}];
- });
+export async function learnerPlans(db:D1Database,bucket:Pick<R2Bucket,"get">,scope:{centerId:string;studentId:string;runningClassId:string;localDate:string}){
+ const {results}=await db.prepare(subscriptionSql.replace("? path_id","(SELECT path_program_id FROM running_classes WHERE id=? AND center_id=?) path_id")+" "+`
+ SELECT v.id,v.path_program_id path FROM singleton s
+ JOIN subscription_specialty_grants g ON g.subscription_id=s.id
+ JOIN learning_specialties_v2 v ON v.id=g.specialty_id CROSS JOIN scope q
+ WHERE v.path_program_id=q.path_id AND v.status='ACTIVE' AND g.effective_from_local_date<=q.local_date
+ AND NOT EXISTS(SELECT 1 FROM learning_specialty_v2_prerequisites r
+ WHERE r.specialty_id=v.id AND NOT EXISTS(
+ SELECT 1 FROM subscription_specialty_grants pg JOIN learning_specialties_v2 pre ON pre.id=pg.specialty_id
+ WHERE pg.subscription_id=s.id AND pg.specialty_id=r.prerequisite_specialty_id
+ AND pre.status='ACTIVE' AND pre.path_program_id=q.path_id AND pg.completed=1
+ AND pg.effective_from_local_date<=q.local_date AND date(pg.completed_at,'+7 hours')<=q.local_date))
+ ORDER BY v.name,v.id`).bind(scope.centerId,scope.studentId,scope.runningClassId,scope.centerId,scope.localDate).all<{id:string;path:string}>();
+ const plans=[];
+ for(const {id,path} of results){
+  const entry=await current(bucket,id);
+  if(entry?.value.path===path)plans.push({id,version:entry.value.version,plan:entry.value.plan});
+ }
+ return plans;
 }
