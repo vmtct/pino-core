@@ -1,3 +1,4 @@
+import {appendDraft,type LessonDraft} from '../../modules/learning-mission/application/lesson-draft';
 import {publishLesson,lessonRegistry,PublicationConflict,InvalidLesson} from '../../modules/learning-mission/application/lesson-registry';
 import type {FounderActorContext,RequestContext} from '../../app/request-context';
 import {AccessService} from '../../modules/access-control/application/access-service';
@@ -20,7 +21,7 @@ interface Result{status:number;body:{data:unknown}}
 export async function dispatchFounderMission(env:Env,request:FounderRequest,actor:FounderActorContext,context:RequestContext):Promise<Result|null>{
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
- if(path!=='learning/missions'&&!/^learning\/missions\/[0-9a-f-]{36}(?:\/(?:history|tags|lesson-publication))?$/.test(path))return null;
+ if(path!=='learning/missions/lesson-drafts'&&path!=='learning/missions'&&!/^learning\/missions\/[0-9a-f-]{36}(?:\/(?:history|tags|lesson-publication))?$/.test(path))return null;
  // Recheck the live protected role even when called below the RPC boundary.
  if(actor.actorType!=='founder'||!isCanonicalId(actor.subject)||context.actor?.actorType!=='founder'||context.actor.subject!==actor.subject)deny();
  const at=new Date().toISOString();
@@ -43,12 +44,28 @@ export async function dispatchFounderMission(env:Env,request:FounderRequest,acto
    await access.authorize(principal,permission==='MANAGE'?'learning.mission.manage':'catalog.learning.view',{});
  }});
  const body=typeof request.body==='object'&&request.body&&!Array.isArray(request.body)?request.body as Record<string,unknown>:{};
- const segment=path==='learning/missions'?null:path.split('/')[2]!;
+ const segment=path==='learning/missions'||path==='learning/missions/lesson-drafts'?null:path.split('/')[2]!;
  const history=path.endsWith('/history');
  const tags=path.endsWith('/tags');
  if(segment&&!isCanonicalId(segment))throw new DomainError({code:ErrorCode.InvalidInput,message:'MISSION_ID_INVALID',category:'validation',httpStatus:400});
  const detail=segment?parseCanonicalId<'learning_mission'>(segment):null;
  try{
+  if(path==='learning/missions/lesson-drafts'){
+   if(env.APP_ENV!=='staging'||context.environment!=='staging'||!env.LESSON_CONTENT||url.origin!=='https://local.invalid'||url.search||url.hash)deny();
+   if(method!=='POST')throw new MissionDefinitionError('MISSION_METHOD_NOT_ALLOWED');
+   await access.authorize(principal,'learning.mission.manage',{});
+   if(!key||key.length>120)throw new InvalidLesson();
+   try{
+    const result=await appendDraft(env.LESSON_CONTENT,body as unknown as LessonDraft,actor.subject,context.environment);
+    return {status:result.replayed?200:201,body:{data:result}};
+   }catch(error){
+    if(error instanceof Error&&error.message==='DRAFT_CONFLICT'){
+     throw new DomainError({code:ErrorCode.Conflict,message:'DRAFT_CONFLICT',category:'conflict',httpStatus:409});
+    }
+    if(error instanceof Error&&/^DRAFT_(KEY|VERSION|SECTION|STRUCTURE|SIZE)$/.test(error.message))throw new InvalidLesson();
+    throw error;
+   }
+  }
   if(detail&&path.endsWith('/lesson-publication')){
    if(env.APP_ENV!=='staging'||context.environment!=='staging'||!env.LESSON_CONTENT||url.origin!=='https://local.invalid'||url.search||url.hash)deny();
    if(method!=='POST'&&method!=='GET')throw new MissionDefinitionError('MISSION_METHOD_NOT_ALLOWED');
