@@ -1,3 +1,4 @@
+import {listOffers,saveOffer} from '../../modules/billing/application/subscription-v2-offers';
 import {admitsHoM11Compatibility} from "./m11-production-compatibility";
 /** PAP-2364: exact private HO Product Plans admission. Not mounted on BO. */
 import type {RequestContext} from "../../app/request-context";
@@ -66,6 +67,16 @@ export async function dispatchHoProductPlan(env:Pick<Env,"DB">,context:RequestCo
   }
   await admit(request.method==="PATCH");
   if(raw.includes("#")||request.resource!==undefined||request.idempotencyKey!==undefined)invalid();
+  if(path===ROOT+"/v2"){
+    if(context.environment!=="staging"||raw!==path)missing();
+    if(request.method==="GET"){
+      if(request.body!=null)invalid();
+      return {status:200,body:{data:await listOffers(env.DB)}};
+    }
+    if(request.method!=="PATCH")unsupported();
+    await admit(true);
+    return {status:200,body:{data:await saveOffer(env.DB,principal.userId,request.body)}};
+  }
   const parts=path===ROOT?[]:path.slice(ROOT.length+1).split("/");
   const id=parts[0]??null,relation=parts[1];
   if(parts.length>2||(id!==null&&!isCanonicalId(id))||(relation!==undefined&&relation!=="subscriptions"&&relation!=="history"))invalid();
