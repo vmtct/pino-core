@@ -1,3 +1,4 @@
+import {current,publish} from "../../modules/learning-mission/application/pathway-registry";
 import {publishLesson,lessonRegistry,PublicationConflict,InvalidLesson} from '../../modules/learning-mission/application/lesson-registry';
 import type {FounderActorContext,RequestContext} from '../../app/request-context';
 import {AccessService} from '../../modules/access-control/application/access-service';
@@ -20,7 +21,7 @@ interface Result{status:number;body:{data:unknown}}
 export async function dispatchFounderMission(env:Env,request:FounderRequest,actor:FounderActorContext,context:RequestContext):Promise<Result|null>{
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
- if(path!=='learning/missions'&&!/^learning\/missions\/[0-9a-f-]{36}(?:\/(?:history|tags|lesson-publication))?$/.test(path))return null;
+ if(path!=='learning/missions'&&!/^learning\/missions\/[0-9a-f-]{36}(?:\/(?:history|tags|pathway-publication|lesson-publication))?$/.test(path))return null;
  // Recheck the live protected role even when called below the RPC boundary.
  if(actor.actorType!=='founder'||!isCanonicalId(actor.subject)||context.actor?.actorType!=='founder'||context.actor.subject!==actor.subject)deny();
  const at=new Date().toISOString();
@@ -49,6 +50,18 @@ export async function dispatchFounderMission(env:Env,request:FounderRequest,acto
  if(segment&&!isCanonicalId(segment))throw new DomainError({code:ErrorCode.InvalidInput,message:'MISSION_ID_INVALID',category:'validation',httpStatus:400});
  const detail=segment?parseCanonicalId<'learning_mission'>(segment):null;
  try{
+  if(detail&&path.endsWith('/pathway-publication')){
+   if(env.APP_ENV!=='staging'||context.environment!=='staging'||!env.LESSON_CONTENT||url.origin!=='https://local.invalid'||url.search||url.hash)deny();
+   await access.authorize(principal,'learning.mission.manage',{});
+   const specialty=await env.DB.prepare("SELECT name,path_program_id path FROM learning_specialties_v2 WHERE status='ACTIVE' AND id=?").bind(detail).first<{name:string;path:string}>();
+   if(!specialty)throw new InvalidLesson();
+   if(method==='GET'){
+    const entry=await current(env.LESSON_CONTENT,detail);
+    return {status:200,body:{data:{...specialty,version:entry?.value.version??0,code:entry?.value.plan.code}}};
+   }
+   if(method!=='POST'||!key||key.length>120)throw new InvalidLesson();
+   return {status:200,body:{data:await publish(env.LESSON_CONTENT,detail,specialty.path,actor.subject,body)}};
+  }
   if(detail&&path.endsWith('/lesson-publication')){
    if(env.APP_ENV!=='staging'||context.environment!=='staging'||!env.LESSON_CONTENT||url.origin!=='https://local.invalid'||url.search||url.hash)deny();
    if(method!=='POST'&&method!=='GET')throw new MissionDefinitionError('MISSION_METHOD_NOT_ALLOWED');

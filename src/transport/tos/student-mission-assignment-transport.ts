@@ -1,4 +1,4 @@
-import {readPilotStages} from "../../modules/learning-mission/application/subscription-specialty-mission-eligibility";
+import {learnerPlans} from "../../modules/learning-mission/application/subscription-specialty-mission-eligibility";
 import {lessonRegistry} from '../../modules/learning-mission/application/lesson-registry';
 import type {RequestContext} from '../../app/request-context';
 import type {AccessService} from '../../modules/access-control/application/access-service';
@@ -17,7 +17,7 @@ export interface TosAssignmentCreate extends TosAssignmentScope {missionId:strin
 export interface TosAssignmentContextChange extends TosAssignmentScope {expectedVersion:number;contextLabel:string|null}
 export interface TosAssignmentCancel extends TosAssignmentScope {expectedVersion:number;reason:string}
 export interface TosAssignmentList extends TosAssignmentScope {status?:'ASSIGNED'|'CANCELLED';limit?:number;offset?:number}
-export interface TosAssignmentResponse {status:number;body:{data:StudentMissionAssignmentRecord|StudentMissionAssignmentRecord[]}}
+export interface TosAssignmentResponse {status:number;body:{pathways?:Awaited<ReturnType<typeof learnerPlans>>;data:StudentMissionAssignmentRecord|StudentMissionAssignmentRecord[]}}
 const scopeKeys=['studentId','centerId','runningClassId','localDate','teachingContextKey'];
 const invalid=(message:string):never=>{throw new DomainError({code:ErrorCode.InvalidInput,message,category:'validation',httpStatus:400});};
 function string(value:unknown):string{
@@ -64,7 +64,7 @@ export async function dispatchTosStudentMissionAssignments(
   if(url.searchParams.getAll(key).length!==1||Object.hasOwn(body,key))return invalid('Ambiguous assignment field');
   body[key]=url.searchParams.get(key);
  }
- const allowed=[...scopeKeys,...(read&&!assignmentId?['status','limit','offset']:[]),
+ const allowed=[...scopeKeys,...(read&&!assignmentId?['status','limit','offset','pathways']:[]),
   ...(create?['missionId','expectedVersion','contextLabel']:[]),...(update?['expectedVersion','contextLabel']:[]),...(cancel?['expectedVersion','reason']:[])];
  if(Object.keys(body).some(key=>!allowed.includes(key)))return invalid('Unexpected assignment field');
  const scope:TosAssignmentScope={centerId:id(body.centerId),studentId:id(body.studentId),runningClassId:id(body.runningClassId),
@@ -86,6 +86,11 @@ export async function dispatchTosStudentMissionAssignments(
  try{
   if(read){
    if(assignmentId)return ok(bounded(await service.get(ctx,scope.centerId,assignmentId),scope));
+   if(body.pathways!==undefined){
+    if(body.pathways!=='1'||env.APP_ENV!=='staging'||ctx.environment!=='staging'||!env.LESSON_CONTENT)return invalid('Pathways unavailable');
+    await authority.authorize(ctx,scope,{operation:'READ'});
+    return {status:200,body:{data:[],pathways:await learnerPlans(env.DB,env.LESSON_CONTENT,scope)}};
+   }
    const limit=body.limit===undefined?50:Number(body.limit),offset=body.offset===undefined?0:Number(body.offset);
    if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>10000)
     return invalid('Invalid assignment page');
@@ -93,14 +98,10 @@ export async function dispatchTosStudentMissionAssignments(
    const rows=await service.list(ctx,scope.centerId,{studentId:scope.studentId,limit,offset,
     ...(body.status===undefined?{}:{status:body.status})});
    if(env.APP_ENV!=='staging'||ctx.environment!=='staging'||!env.LESSON_CONTENT||!rows.some(r=>r.status==='ASSIGNED'))return ok(rows);
-   const [registry,stages]=await Promise.all([
-    lessonRegistry(env.LESSON_CONTENT).catch(()=>null),
-    readPilotStages(env.DB,scope,rows).catch(()=>[]),
-   ]);
+   const registry=await lessonRegistry(env.LESSON_CONTENT).catch(()=>null);
    return ok(rows.map(row=>{
     if(row.status!=='ASSIGNED')return row;
-    const pathway=row.contextKey===scope.teachingContextKey&&stages.find(s=>s.missionId===row.missionId&&s.code===row.missionCodeSnapshot);
-    return {...row,...(registry?.entries.has(row.missionId)?{lessonAvailable:true}:{}),...(pathway?{pathway}:{})};
+    return {...row,...(registry?.entries.has(row.missionId)?{lessonAvailable:true}:{})};
    }));
   }
   if(!Number.isSafeInteger(body.expectedVersion)||(create?body.expectedVersion!==0:(body.expectedVersion as number)<1))
