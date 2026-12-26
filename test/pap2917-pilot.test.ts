@@ -24,7 +24,7 @@ it("publishes the PMS outline without granting additional missions",async()=>{
  const plan=rows[0]!.roadmap;
  expect(plan.code).toBe("J02-C1-R6");
  expect(plan.stages).toHaveLength(5);
- const lessons=plan.stages.flatMap(s=>s.lessons);
+ const lessons=plan.stages.flatMap<{id:string;sessions:number}>(s=>s.lessons);
  expect(new Set(lessons.map(x=>x.id)).size).toBe(6);
  expect(lessons.reduce((n,x)=>n+x.sessions,0)).toBe(12);
  expect(plan.stages[0]?.lessons.map(x=>x.code)).toEqual([row.missionCodeSnapshot,"AC-FIX-VER-CHR-M1-03"]);
