@@ -1,3 +1,4 @@
+import roadmap from "./J02-C1-R6.staging.json";
 /** PAP-1494 / PAP-1491 SPEC-UNLOCK, approved PAP-1783.
  * Internal read-only adapter. Caller MUST already prove the staff, roster,
  * Center and actual occurrence Path/date. This is NOT a route or write permit.
@@ -170,7 +171,7 @@ export async function readPilotStages(db:D1Database,scope:{centerId:string;stude
  return selected.flatMap(s=>{
   const exact=evidence.filter(e=>e.mission_id===s.id&&e.specialty_id===pilot.specialty&&e.code===s.code);
   if(!projectGates(verified,[s.id],exact)[0]?.specialtyAvailable)return [];
-  return [{missionId:s.id,code:s.code,specialtyCode:"J02-C1",title:"Vẽ dàn nhân vật truyện tranh",goal:s.goal,
+  return [{missionId:s.id,code:s.code,roadmap,specialtyCode:roadmap.specialty,title:roadmap.title,goal:s.goal,
    stage:pilot.stages.findIndex(x=>x.id===s.id)+1,stageCount:pilot.stages.length}];
  });
 }

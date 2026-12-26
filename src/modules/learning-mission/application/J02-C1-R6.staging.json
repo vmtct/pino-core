@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "code": "J02-C1-R6",
+  "revision": 3,
+  "specialty": "J02-C1",
+  "title": "Vẽ dàn nhân vật truyện tranh",
+  "notes": "12 buổi Fixed · Trọng tâm, điểm tựa và hướng chuyển động. Đánh giá qua minh chứng, không tự cấp mốc. Bài tự chọn không tính vào 12 buổi.",
+  "stages": [
+    {
+      "id": "st-J02-C1-M1-02",
+      "name": "Tỷ lệ và hướng lực",
+      "role": "Practice",
+      "order": "Free",
+      "units": 2,
+      "notes": "Đo và so sánh hai tương quan tỷ lệ theo mục tiêu tạo hình. Ghi nhận hướng lực, nhịp dáng trong phác nhanh.",
+      "lessons": [
+        {
+          "id": "m-4388156e326f810b8836ca60e5be7f6b",
+          "code": "AC-FIX-VER-CHR-M1-02",
+          "name": "Đo dáng bạn sóc",
+          "sessions": 1
+        },
+        {
+          "id": "m-4388156e326f8122ac46f83bafd7f792",
+          "code": "AC-FIX-VER-CHR-M1-03",
+          "name": "Ba dáng nhảy qua vũng nước",
+          "sessions": 1
+        }
+      ]
+    },
+    {
+      "id": "st-J02-C1-ROOT-SUP-CHR-M2-01",
+      "name": "Sinh vật lai",
+      "role": "Practice",
+      "order": "Free",
+      "units": 2,
+      "notes": "Dựng khối cơ thể có khớp và quan hệ chuyển động hợp lý.",
+      "lessons": [
+        {
+          "id": "m-4388156e326f81e1a96ce7396fcca0d0",
+          "code": "AC-FIX-VER-CHR-M2-01",
+          "name": "Sinh vật lai",
+          "sessions": 2
+        }
+      ]
+    },
+    {
+      "id": "st-J02-C1-ROOT-SUP-CHR-M2-03",
+      "name": "Leo cây và giữ thăng bằng",
+      "role": "Practice",
+      "order": "Free",
+      "units": 2,
+      "notes": "Ứng dụng gesture vào tư thế có cấu trúc, trọng tâm, hướng lực.",
+      "lessons": [
+        {
+          "id": "m-4388156e326f81219a25fe0d4c9da923",
+          "code": "AC-FIX-VER-CHR-M2-03",
+          "name": "Leo cây và giữ thăng bằng",
+          "sessions": 2
+        }
+      ]
+    },
+    {
+      "id": "st-J02-C1-ROOT-SUP-CHR-M2-06",
+      "name": "Chiếc lá bay qua cửa sổ",
+      "role": "Practice",
+      "order": "Free",
+      "units": 2,
+      "notes": "Dùng hành động, chuyển cỡ cảnh và nhận diện nhân vật để kể một sự kiện ngắn.",
+      "lessons": [
+        {
+          "id": "m-4388156e326f814d9981e63e453023b6",
+          "code": null,
+          "name": "Chiếc lá bay qua cửa sổ",
+          "sessions": 2
+        }
+      ]
+    },
+    {
+      "id": "st-J02-C1-ROOT-CHR-F3",
+      "name": "Đội cứu hộ qua cầu dây",
+      "role": "Portfolio",
+      "order": "Free",
+      "units": 4,
+      "notes": "Thể hiện hướng lực, trọng tâm và chuyển động qua các tư thế.",
+      "lessons": [
+        {
+          "id": "m-4388156e326f8137989ad8c7467fb0ba",
+          "code": null,
+          "name": "Đội cứu hộ qua cầu dây",
+          "sessions": 4
+        }
+      ]
+    }
+  ]
+}
