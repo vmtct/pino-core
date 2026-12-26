@@ -1,3 +1,4 @@
+import { academyTags } from '../../modules/global-tags/application/academy-tags';
 import type {AccessService} from '../../modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {StaffCenterAssignmentReader} from '../../modules/access-control/application/staff-center-assignment';
@@ -22,10 +23,11 @@ export async function academy(db:D1Database,access:Pick<AccessService,"authorize
  const now=Date.now();
  if(method==='GET'&&!input.code){
   const rows=await db.prepare('SELECT module_code,state_json FROM workforce_academy_progress WHERE staff_id=? AND center_id=? AND content_revision=?').bind(staff,center,revision).all<{module_code:string;state_json:string}>();
+  const tag=await academyTags(db);
   return {data:courses.map(c=>{
    const row=rows.results.find(r=>r.module_code===c.code);
    const s:RecordState=row?JSON.parse(row.state_json) as RecordState:initial(0);
-   return {code:c.code,title:c.title,summary:c.summary,version:revision,total:c.slides.length,pos:s.pos,passed:s.results.some(r=>r.passed),testing:!!s.exam};
+   return {code:c.code,trainingTag:tag(c.code),title:c.title,summary:c.summary,version:revision,total:c.slides.length,pos:s.pos,passed:s.results.some(r=>r.passed),testing:!!s.exam};
   })};
  }
  const c=courses.find(x=>x.code===input.code);
