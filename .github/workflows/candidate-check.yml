@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --no-audit --no-fund
-      - run: node scripts/pap3048-profile.test.mjs
+      - run: node --test scripts/pap3048-profile.node-test.mjs
       - name: Package without runtime access
         id: seal
         run: |
