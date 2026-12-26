@@ -1,7 +1,7 @@
 name: Isolated candidate validation
 on:
   pull_request:
-    paths: ['.github/workflows/candidate-check.yml', 'scripts/pap3048-*', 'worker.candidate.ts', 'lib/candidate-images.ts']
+    paths: ['.github/workflows/candidate-check.yml', 'scripts/pap3048-*', 'scripts/staging-promotion/**', 'ops/core-cd-v2/wrangler-candidate.json', 'worker.candidate.ts', 'lib/candidate-images.ts']
   push:
     branches: [main]
 permissions:
@@ -20,6 +20,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Test offline promotion and recovery contracts
+        run: node --test scripts/staging-promotion/*.node-test.mjs
       - run: npm ci --no-audit --no-fund
       - run: node --test scripts/pap3048-profile.node-test.mjs
       - name: Package without runtime access

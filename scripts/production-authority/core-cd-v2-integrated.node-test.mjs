@@ -53,7 +53,7 @@ test('pinned workflow census exactly regenerates all source files',()=>{
   ? {...row,sha256:'aff2de9034b26228b402b0d7f7ab8e6556eb1a97bedea0359faeacaa62436b77'} : row);
  assert.deepEqual(inv,{...baseline,rows:expectedRows});
  assert.deepEqual(buildWorkflowInventory(S(),added).rows,[
-  {name:'candidate-check.yml',sha256:'5955c88c298599907a3928f3b423d8eb1f76c5e8eae455708683c0b3b12779ea',tags:['EFFECT'],reviewClass:'UNCLASSIFIED_REVIEW'},
+  {name:'candidate-check.yml',sha256:'54042b17dc39621a3793bcef2f810b79def1db87baf67b60a6cbfbd7a4e3ff98',tags:['EFFECT','INDIRECT'],reviewClass:'UNCLASSIFIED_REVIEW'},
   {name:'core-cdv2-m4-bootstrap.yml',sha256:'283861d1ac2b423fecdc43dc8aecda583ee46284b155b62cb6a546b48524b612',tags:['EFFECT','INDIRECT'],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'core-cdv2-m4c-policy-review.yml',sha256:'2155e66ee8aadf3709a3c1495f7aca005120bfaad1dc2d8c47f7b062c1da6890',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'core-cdv2-m4c-rehearsal.yml',sha256:'66aa1239acc94e94fcb08bfcfe466ad8ef4db101ea36eb1ce7fe2b7fd0a908d9',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
