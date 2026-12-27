@@ -381,7 +381,7 @@ void test("PAP-2472 draft proof checks exact complete READY order, scope, pins a
 
 /** PAP-2472 actual command and authority on isolated migrated SQLite. */
 import {BoDirectPublicationAuthority,BoDirectPublicationService,BO_DIRECT_PUBLISH_PERMISSION} from "../src/modules/piner-post/application/bo-direct-publication-service";
-void test("PAP-2472 actual direct command is atomic, authorized, pinned and replay-safe",async()=>{
+void test("PAP-2472 and PAP-2960 direct publish, scoped recall and republish are atomic and replay-safe",async()=>{
  const {parseCanonicalId}=await import("../src/platform/ids/canonical-id");
  const x=setup(),db=x.db;db.exec(draft);laterMigrations(db);upgrade(db,numbered);
  try{
@@ -440,6 +440,35 @@ void test("PAP-2472 actual direct command is atomic, authorized, pinned and repl
   await assert.rejects(svc.execute(ctx,principal,{...input,idempotencyKey:"direct-publication-0002"}),bad);
   deny=true;await assert.rejects(svc.execute(ctx,principal,input),/denied publish/);deny=false;
   assert.equal(batches,n);assert.equal(reads,m);assert.equal(count("piner_post_editorial_events"),1);
+  // PAP-2960: actual BO dispatch, no R2 binding for HIDE, same submitted media after recall.
+  const {dispatchBoPostDraft}=await import("../src/transport/bo/piner-post-draft-transport");
+  const {EditorialCommandService}=await import("../src/modules/piner-post/application/post-editorial-command-service");
+  const {EditorialMediaProof}=await import("../src/modules/piner-post/application/post-editorial-media-proof");
+  const dispatch=(op:string,body?:Record<string,unknown>,centerId=x.center)=>dispatchBoPostDraft({DB:d1} as Parameters<typeof dispatchBoPostDraft>[0],ctx,access as Parameters<typeof dispatchBoPostDraft>[2],principal,{
+   path:"learning/piner-posts/"+x.post+"/"+op+"?centerId="+centerId,resource:{centerId},method:body?"POST":"GET",...(body?{body,idempotencyKey:"bo-recall-000000001"}:{})
+  });
+  const hide={expectedVersion:version+2,reason:"Wrong photo"};
+  await assert.rejects(dispatch("hide",{...hide,reason:" "}));
+  await assert.rejects(dispatch("hide",hide,createCanonicalId()));
+  deny=true;await assert.rejects(dispatch("hide",hide));deny=false;
+  await assert.rejects(dispatch("hide",{...hide,expectedVersion:version+1}));
+  assert.equal(current()!.editorial_version,version+2);
+  assert.equal((await dispatch("recall-state"))?.status,200);
+  assert.equal((await dispatch("hide",hide))?.status,200);
+  assert.equal(current(),undefined);
+  assert.equal((await dispatch("hide",hide))?.status,200);
+  await assert.rejects(dispatch("hide",{...hide,reason:"Changed"}));
+  assert.equal(count("piner_post_editorial_events"),2);
+  assert.equal(db.prepare("SELECT json_extract(payload_json,'$.reason') reason FROM audit_events WHERE action='piner.post.hidden'").get()!.reason,hide.reason);
+  const media=new EditorialMediaProof(d1,{readPinned:()=>Promise.resolve(new ArrayBuffer(10))},"private-bucket");
+  const edit=new EditorialCommandService(d1,{require:()=>authority.require(ctx,principal,input)},media,()=>new Date(at),{reason:null});
+  const revised={...input,action:"REPUBLISH" as const,expectedVersion:version+3,idempotencyKey:"bo-republish-000001",caption:"Revised",attachmentIds:[a]};
+  await assert.rejects(edit.execute(ctx,principal,"BO",{...revised,attachmentIds:[createCanonicalId()]}));
+  await edit.execute(ctx,principal,"BO",revised);
+  assert.equal(current()!.editorial_version,version+4);
+  assert.equal((await edit.execute(ctx,principal,"BO",revised)).replayed,true);
+  assert.equal((await dispatch("recall-state"))?.status,200);
+
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{db.close();}
 });

@@ -269,6 +269,9 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   assert.equal(await reader.readMedia(request,load,storage,"pino-member-media-staging"),null);
   assert.equal(gets,hiddenGets);
   change("REPUBLISH",v+3,[a]);
+  // PAP-2960: keeping the same asset must never revive its previous link.
+  assert.equal(await reader.readMedia({...request,attachmentId:a,editorialVersion:v+1},load,storage,"pino-member-media-staging"),null);
+  assert.equal(gets,hiddenGets);
   assert.equal(await reader.readMedia(request,load,storage,"pino-member-media-staging"),null);
   assert.equal(await reader.readMedia({...request,editorialVersion:v+3},load,storage,"pino-member-media-staging"),null);
   assert.equal(gets,hiddenGets);

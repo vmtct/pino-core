@@ -1,3 +1,6 @@
+import {EditorialCommandService} from "../../modules/piner-post/application/post-editorial-command-service";
+import {EditorialMediaProof} from "../../modules/piner-post/application/post-editorial-media-proof";
+import {eligibleDirectPost} from "../../modules/piner-post/application/bo-direct-publication-service";
 import {BoDirectPublicationBoundary} from "./bo-direct-publication-boundary";
 import {BoDirectPublicationAuthority,BoDirectPublicationService} from "../../modules/piner-post/application/bo-direct-publication-service";
 import {DraftPublicationMediaProof} from "../../modules/piner-post/application/bo-direct-publication-media-proof";
@@ -30,6 +33,50 @@ function body(value:unknown,allowed:readonly string[]){if(!value||typeof value!=
 export async function dispatchBoPostDraft(env:Env,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest,injected?:PostDraftService){
  const raw=request.path.replace(/^\/+/,""),base="learning/piner-posts",rawPath=raw.split("?")[0]!;
  if(rawPath!==base&&!rawPath.startsWith(base+"/"))return null;
+ const snapshot=/^learning\/piner-posts\/([0-9a-f-]{36})\/recall-state$/.exec(rawPath);
+ if(snapshot){
+  const postId=snapshot[1]!,centerId=request.resource?.centerId;
+  if(!centerId||request.method!=="GET"||request.path!==rawPath+"?centerId="+centerId||request.body!=null||request.idempotencyKey!==undefined||request.resource?.pathId!==undefined||request.resource?.runningClassId!==undefined)return unsupported();
+  const authority=new BoDirectPublicationAuthority(env.DB,access);
+  await authority.require(ctx,principal,{postId,centerId});
+  const row=await env.DB.prepare(`SELECT e.editorial_version version,e.action,e.submitted_version submittedVersion,v.caption,v.media_order_json media
+   FROM piner_post_drafts p JOIN piner_post_submissions s ON s.post_id=p.id AND s.submitted_version=p.version
+   JOIN audit_events a ON a.id=s.audit_event_id JOIN piner_post_editorial_events e ON e.post_id=p.id AND e.submitted_version=p.version
+   JOIN piner_post_editorial_events v ON v.post_id=p.id AND v.submitted_version=p.version AND v.editorial_version=e.editorial_version-CASE WHEN e.action='HIDE' THEN 1 ELSE 0 END
+   WHERE p.id=? AND p.center_id=? AND json_extract(a.payload_json,'$.publicationSource')='BO_DIRECT'
+   AND e.editorial_version=(SELECT MAX(x.editorial_version) FROM piner_post_editorial_events x WHERE x.post_id=p.id)`).bind(postId,centerId).first<{version:number;action:string;submittedVersion:number;caption:string;media:string}>();
+  if(!row)return unsupported();
+  await authority.require(ctx,principal,{postId,centerId});
+  return {status:200,body:{data:{postId,centerId,version:row.version,submittedVersion:row.submittedVersion,hidden:row.action==="HIDE",caption:row.caption,attachmentIds:JSON.parse(row.media)}}};
+ }
+ const recall=/^learning\/piner-posts\/([0-9a-f-]{36})\/(hide|republish)$/.exec(rawPath);
+ if(recall){
+  const postId=recall[1]!,centerId=request.resource?.centerId;
+  const rejectRecall=():never=>{throw new DomainError({code:ErrorCode.InvalidInput,category:"validation",httpStatus:400,message:"Invalid BO recall"});};
+  if(!centerId)return rejectRecall();
+  if(request.method!=="POST"||request.path!==rawPath+"?centerId="+centerId||request.resource?.pathId!==undefined||request.resource?.runningClassId!==undefined)return rejectRecall();
+  const body=request.body as Record<string,unknown>,hide=recall[2]==="hide";
+  if(!body||typeof body!=="object"||Object.keys(body).sort().join()!==(hide?"expectedVersion,reason":"attachmentIds,caption,expectedVersion"))return rejectRecall();
+  const {expectedVersion,caption,attachmentIds}=body,idempotencyKey=request.idempotencyKey;
+  if(typeof expectedVersion!=="number"||typeof idempotencyKey!=="string")return rejectRecall();
+  const reason=typeof body.reason==="string"?body.reason.trim():null;
+  if(hide?(!reason||reason.length>500):typeof caption!=="string"||!Array.isArray(attachmentIds)||!attachmentIds.every(x=>typeof x==="string"))return rejectRecall();
+  const authority=new BoDirectPublicationAuthority(env.DB,access);
+  const authorize=async()=>{
+   await authority.require(ctx,principal,{postId,centerId});
+   const allowed=await env.DB.prepare("SELECT 1 FROM piner_post_drafts p JOIN piner_post_submissions s ON s.post_id=p.id AND s.submitted_version=p.version JOIN audit_events a ON a.id=s.audit_event_id WHERE p.id=? AND p.center_id=? AND json_extract(a.payload_json,'$.publicationSource')='BO_DIRECT'"+(hide?"":" AND "+eligibleDirectPost)).bind(postId,centerId).first();
+   if(!allowed)return rejectRecall();
+  };
+  const media={verify:(...args:Parameters<EditorialMediaProof["verify"]>)=>{
+   const bucket=env.MEMBER_MEDIA,identity=env.MEMBER_MEDIA_BUCKET_IDENTITY?.trim();
+   if(!bucket||!identity)return rejectRecall();
+   return new EditorialMediaProof(env.DB,new R2PostAttachmentStorage(bucket),identity).verify(...args);
+  }};
+  const common={postId,centerId,expectedVersion,idempotencyKey};
+  const data=await new EditorialCommandService(env.DB,{require:authorize},media,undefined,{reason}).execute(ctx,principal,"BO",
+   hide?{...common,action:"HIDE"}:{...common,action:"REPUBLISH",caption:caption as string,attachmentIds:attachmentIds as string[]});
+  return {status:200,body:{data}};
+ }
  if(/^learning\/piner-posts\/[0-9a-f-]{36}\/(publish|editorial-state)$/.test(rawPath)){
   if(ctx.environment!=="staging"&&ctx.environment!=="development")unsupported();
   const bucket=env.MEMBER_MEDIA,identity=env.MEMBER_MEDIA_BUCKET_IDENTITY?.trim();

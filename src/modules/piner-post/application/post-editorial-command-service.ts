@@ -1,5 +1,5 @@
 /** PAP-2400 — unmounted canonical Editorial command. Requires unnumbered rehearsal schema.
- * Only a verified HO dispatcher may supply the principal and surface.
+ * BO recall uses a separate Center-scoped dispatcher and receipt namespace.
  */
 import type {RequestContext} from "../../../app/request-context";
 import type {AccessPrincipal} from "../../access-control/domain/types";
@@ -9,6 +9,7 @@ import {AuditRepository} from "../../../platform/audit/audit-repository";
 import {D1AtomicWriter} from "../../../platform/persistence/atomic-writer";
 import {DomainError} from "../../../platform/errors/domain-error";
 import {ErrorCode} from "../../../platform/errors/error-codes";
+import {eligibleDirectPost} from "./bo-direct-publication-service";
 import type {HoEditorialAuthority} from "./ho-editorial-authority";
 import type {EditorialMediaProof} from "./post-editorial-media-proof";
 import {planEditorialTransition,type EditorialAction,type EditorialMedia,type EditorialState,type EditorialScope} from "./post-editorial-contract";
@@ -58,7 +59,7 @@ const pinsMatch=`NOT EXISTS(SELECT 1 FROM json_each(?) j WHERE NOT EXISTS(
  ))`;
 export class EditorialCommandService {
  constructor(private readonly db:D1Database,private readonly authority:Pick<HoEditorialAuthority,"require">,
-  private readonly mediaProof:Pick<EditorialMediaProof,"verify">,private readonly clock=()=>new Date()){}
+  private readonly mediaProof:Pick<EditorialMediaProof,"verify">,private readonly clock=()=>new Date(),private readonly bo?:{reason:string|null}){}
  private async parent(input:Command){
   const p=await this.db.prepare(parentSQL).bind(input.postId,input.centerId).first<Parent>();if(!p)fail(404);return p;
  }
@@ -76,7 +77,8 @@ export class EditorialCommandService {
   await authorize();
   const input=normalize(raw);
   const {idempotencyKey,...body}=input;
-  const key=await hash(idempotencyKey),fingerprint=await hash(JSON.stringify(body));
+  if(this.bo && (surface!=="BO" || (input.action!=="HIDE"&&input.action!=="REPUBLISH") || (input.action==="HIDE"&&!this.bo.reason?.trim())))fail(400);
+  const key=await hash(this.bo?"BO_RECALL:"+idempotencyKey:idempotencyKey),fingerprint=await hash(JSON.stringify(this.bo?{...body,reason:this.bo.reason}:body));
   const prior=await this.receipt(principal,input,key,fingerprint,authorize);if(prior)return prior;
   const p=await this.parent(input);
   if(p.status!=="PENDING_APPROVAL")fail(409);
@@ -100,7 +102,7 @@ export class EditorialCommandService {
   if(!plan)fail(409);
   const now=this.clock().toISOString();
   const event=createAuditEvent(ctx,names[input.action],"piner_post_draft",parseCanonicalId(p.id),
-   {centerId:p.center_id,submittedVersion:p.version,fromVersion:state.version,toVersion:plan.version,
+   {...(this.bo?{publicationSource:"BO_DIRECT",reason:this.bo.reason}:{}),centerId:p.center_id,submittedVersion:p.version,fromVersion:state.version,toVersion:plan.version,
     ...(plan.returnReason!==null?{reason:plan.returnReason}:{}),...(plan.publication?{attachmentIds:plan.publication.media.map(m=>m.attachmentId)}:{})},
    {type:"user",id:principal.userId},now);
   const scopeArgs=[p.id,p.center_id,p.subject_person_id,p.student_id,p.program_key,p.version];
@@ -109,7 +111,9 @@ export class EditorialCommandService {
    write=this.db.prepare("INSERT INTO piner_post_editorial_returns VALUES(CASE WHEN "+scopedParent+" THEN ? ELSE NULL END,?,?,?,?,?,?,?,?,?)")
     .bind(...scopeArgs,p.id,p.version,plan.version,p.center_id,principal.userId,now,plan.returnReason,key,fingerprint,event.id);
   }else{
-   const guard=scopedParent+(plan.publication?" AND "+pinsMatch:"");
+   // Recheck the recipient in the same write that makes a BO revision visible.
+   const parentGuard=this.bo&&plan.publication?scopedParent.slice(0,-1)+" AND "+eligibleDirectPost+")":scopedParent;
+   const guard=parentGuard+(plan.publication?" AND "+pinsMatch:"");
    const pinArgs=plan.publication?[JSON.stringify(pins),p.id,p.center_id]:[];
    write=this.db.prepare("INSERT INTO piner_post_editorial_events VALUES(CASE WHEN "+guard+" THEN ? ELSE NULL END,?,?,?,?,?,?,?,?,?,?,?)")
     .bind(...scopeArgs,...pinArgs,p.id,p.version,plan.version,input.action,p.center_id,principal.userId,now,plan.publication?.caption??null,

@@ -42,15 +42,15 @@ export class BoDirectPublicationAuthority{
 }
 type Parent={id:string;center_id:string;subject_person_id:string;student_id:string|null;program_key:EditorialScope["programKey"];status:EditorialStatus;version:number;caption:string};
 type Receipt={post_id:string;fingerprint:string;submitted_version:number;editorial_version:number;action:string;source:string;submit_source:string;submit_actor:string;};
-const eligible=`p.subject_person_id IS NOT NULL AND EXISTS(SELECT 1 FROM centers c WHERE c.id=p.center_id AND c.status='active')
+export const eligibleDirectPost=`p.subject_person_id IS NOT NULL AND EXISTS(SELECT 1 FROM centers c WHERE c.id=p.center_id AND c.status='active')
  AND ((p.program_key='AFTERSCHOOL' AND EXISTS(SELECT 1 FROM student_profiles s JOIN student_center_affiliations a ON a.student_profile_id=s.id AND a.center_id=p.center_id
  WHERE s.id=p.student_id AND s.status='ACTIVE' AND (EXISTS(SELECT 1 FROM person_student_profile_links l WHERE l.student_profile_id=s.id AND l.person_id=p.subject_person_id)
  OR EXISTS(SELECT 1 FROM person_student_profile_explicit_links l WHERE l.student_profile_id=s.id AND l.person_id=p.subject_person_id))))
  OR (p.program_key='MYTIME' AND p.student_id IS NULL AND EXISTS(SELECT 1 FROM mytime_guest_profiles g WHERE g.person_id=p.subject_person_id AND g.center_id=p.center_id)))`;
 const parentSQL=`SELECT p.id,p.center_id,p.subject_person_id,p.student_id,p.program_key,p.status,p.version,p.caption
- FROM piner_post_drafts p WHERE p.id=? AND p.center_id=? AND ${eligible}`;
+ FROM piner_post_drafts p WHERE p.id=? AND p.center_id=? AND ${eligibleDirectPost}`;
 const pinGuard=`EXISTS(SELECT 1 FROM piner_post_drafts p WHERE p.id=? AND p.center_id=? AND p.subject_person_id=? AND p.student_id IS ?
- AND p.program_key=? AND p.status='PENDING_APPROVAL' AND p.version=? AND p.caption=? AND p.last_audit_event_id=? AND ${eligible}
+ AND p.program_key=? AND p.status='PENDING_APPROVAL' AND p.version=? AND p.caption=? AND p.last_audit_event_id=? AND ${eligibleDirectPost}
  AND p.submission_order_json=?
  AND (SELECT count(*) FROM piner_post_submission_media m WHERE m.post_id=p.id AND m.submitted_version=p.version)=json_array_length(?)
  AND NOT EXISTS(SELECT 1 FROM json_each(?) j WHERE NOT EXISTS(
@@ -112,7 +112,7 @@ export class BoDirectPublicationService{
   const publish=createAuditEvent(ctx,"piner.post.published","piner_post_draft",parseCanonicalId(p.id),{...common,submittedVersion:v,fromVersion:v,toVersion:pv},actor,now);
   const audit=new AuditRepository(this.db);
   const update=this.db.prepare(`UPDATE piner_post_drafts AS p SET status='PENDING_APPROVAL',submission_order_json=?,version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=?
-   WHERE p.id=? AND p.center_id=? AND p.subject_person_id=? AND p.student_id IS ? AND p.program_key=? AND p.status='DRAFT' AND p.version=? AND p.caption=? AND ${eligible}`)
+   WHERE p.id=? AND p.center_id=? AND p.subject_person_id=? AND p.student_id IS ? AND p.program_key=? AND p.status='DRAFT' AND p.version=? AND p.caption=? AND ${eligibleDirectPost}`)
    .bind(order,now,principal.userId,submit.id,p.id,p.center_id,p.subject_person_id,p.student_id,p.program_key,p.version,p.caption);
   const write=this.db.prepare("INSERT INTO piner_post_editorial_events VALUES(CASE WHEN "+pinGuard+" THEN ? ELSE NULL END,?,?,?,?,?,?,?,?,?,?,?)")
    .bind(p.id,p.center_id,p.subject_person_id,p.student_id,p.program_key,v,p.caption,submit.id,order,pinJSON,pinJSON,
