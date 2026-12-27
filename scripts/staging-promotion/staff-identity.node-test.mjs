@@ -16,3 +16,29 @@ test('no implicit role, center, or grant expansion',()=>{
   for(const c of [[],[center,center],[{...center,active:false}]])assert.equal(run({},c).status,'center-hold')
   assert.throws(()=>reconcile([row,row],[center],[role]))
 })
+import {mapCenterRole,credentialPlan} from './staff-identity.mjs'
+const perm={k:'view',kind:'read',app:'BO',scopes:'["CENTER"]',policy:null}
+test('no scope widening and no implicit grant',()=>{
+  const global={...perm,k:'admin',scopes:'["GLOBAL"]'}
+  const map=assigned=>mapCenterRole('manager',[perm,global],[perm],assigned)
+  assert.deepEqual(map([perm]).outside,['admin'])
+  assert(map([perm]).permissionsEqual)
+  for(const grants of [null,[],[perm,global],[{...perm,policy:'self'}]])
+    assert(!map(grants).permissionsEqual)
+  assert.throws(()=>map([perm,perm]))
+  assert.deepEqual(mapCenterRole('manager',[perm],[],[]).missing,['view'])
+  for(const patch of [{kind:'mutation'},{app:'TOS'},{scopes:'["GLOBAL"]'},{policy:'self'}])
+    assert.deepEqual(mapCenterRole('manager',[perm],[{...perm,...patch}],[]).changed,['view'])
+})
+test('matching parameters are not proof of password compatibility',()=>{
+  const p={kdf:'PBKDF2_SHA256',iterations:100000,pv:1,reset:0}
+  const proof={sameSecretVerified:true,loginNormalizationVerified:true,verifierCompatible:true}
+  assert.equal(credentialPlan(p,p),'verified-reset-required')
+  assert.equal(credentialPlan(p,p,proof),'retain-eligible')
+  for(const field of Object.keys(proof))assert.equal(credentialPlan(p,p,{...proof,[field]:false}),'verified-reset-required')
+  assert.equal(credentialPlan(p,{...p,pv:2},proof),'verified-reset-required')
+})
+test('explicit mock and QA excluded before scope review',()=>{
+  assert.equal(run({mock:true}).status,'exclude-qa')
+  assert.equal(run({selected:'qa'}).status,'exclude-qa')
+})
