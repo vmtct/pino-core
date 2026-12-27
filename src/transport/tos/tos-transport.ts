@@ -41,6 +41,7 @@ import {dispatchTosIncomeRequest} from "./payroll-income-transport";
 import {dispatchToppiAttendanceTransport} from "./toppi-attendance-transport";
 import {dispatchTosOpenStudioWalkin} from "./open-studio-walkin-transport";
 import {dispatchTosTvLogicalVisibility} from "./tos-tv-logical-visibility";
+import {dispatchHouseAds} from "./house-ads";
 import {dispatchTosTvPublishedPolicyRead} from "./tos-tv-published-policy-read";
 import {dispatchTosTvDressingRead} from "./tos-tv-dressing-read";
 import {dispatchStudentHouseGiftStation} from "./tos-student-house-gift";
@@ -89,6 +90,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     await access.authorizeSurface(principal,"TOS",principal.staffMemberId?{targetStaffMemberId:principal.staffMemberId}:{},proof);
     const dressing=await dispatchTosTvDressingRead(env,access,principal,request,proof,!!support);
     if(dressing)return{status:dressing.status,body:dressing.body,requestId:context.requestId};
+    const ads=await dispatchHouseAds(env,request,principal,access,{surface:"TOS",proof,support:!!support});
+    if(ads)return ads;
     const publishedPolicy=await dispatchTosTvPublishedPolicyRead(env,access,principal,request,proof);
     if(publishedPolicy)return{status:publishedPolicy.status,body:publishedPolicy.body,requestId:context.requestId};
     const tvVisibility=await dispatchTosTvLogicalVisibility(env,access,principal,request,proof);
