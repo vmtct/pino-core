@@ -46,8 +46,10 @@ export async function dispatchBoPostDraft(env:Env,ctx:RequestContext,access:Acce
    WHERE p.id=? AND p.center_id=? AND json_extract(a.payload_json,'$.publicationSource')='BO_DIRECT'
    AND e.editorial_version=(SELECT MAX(x.editorial_version) FROM piner_post_editorial_events x WHERE x.post_id=p.id)`).bind(postId,centerId).first<{version:number;action:string;submittedVersion:number;caption:string;media:string}>();
   if(!row)return unsupported();
+  const attachmentIds:unknown=JSON.parse(row.media);
+  if(!Array.isArray(attachmentIds)||!attachmentIds.length||attachmentIds.length>5||!attachmentIds.every((id:unknown)=>typeof id==="string"&&isCanonicalId(id))||new Set(attachmentIds).size!==attachmentIds.length)return unsupported();
   await authority.require(ctx,principal,{postId,centerId});
-  return {status:200,body:{data:{postId,centerId,version:row.version,submittedVersion:row.submittedVersion,hidden:row.action==="HIDE",caption:row.caption,attachmentIds:JSON.parse(row.media)}}};
+  return {status:200,body:{data:{postId,centerId,version:row.version,submittedVersion:row.submittedVersion,hidden:row.action==="HIDE",caption:row.caption,attachmentIds}}};
  }
  const recall=/^learning\/piner-posts\/([0-9a-f-]{36})\/(hide|republish)$/.exec(rawPath);
  if(recall){
