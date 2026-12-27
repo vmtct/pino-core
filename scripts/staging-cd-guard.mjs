@@ -527,6 +527,23 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if (name !== files[i]) fail("non-prefix ledger divergence at " + (i+1) + ": " + name + " != " + files[i]);
   });
   const pending=files.slice(appliedNames.length);
+  // PAP-3087: exact Subscription V2 pair, including retry after the first migration.
+  const subscriptionFiles = ["0248_training_academy.sql","0249_subscription_v2_offers.sql","0250_historical_bill_import.sql"];
+  const subscriptionHashes = [
+    "7b6506dce0678a40a2e2187b7bd14b407e0f6fc883c703d125ce8b072bfe0025",
+    "88f382877537505e828927af2b9b64acfcd37ebdf5b9ac32670aabf3911f25d1",
+    "07257b133edddc97991fd9930b59bb26fc0b7137f116939204435bc122e8ce68"
+  ];
+  const wave = subscriptionFiles.slice(1);
+  if (pending.some(file => wave.includes(file))) {
+    const start = subscriptionFiles.indexOf(appliedNames.at(-1));
+    if (![0, 1].includes(start) || pending.length !== 2 - start ||
+        pending.some((file, i) => file !== wave[start + i]) ||
+        subscriptionFiles.some((file, i) =>
+          createHash("sha256").update(String(migrationSources[file])).digest("hex") !== subscriptionHashes[i])) {
+      fail("requires exact PAP-3087 subscription migration manifest");
+    }
+  }
   // PAP-3015: additive closing history and private evidence; only the rehearsed manifest.
   const closingFile="0247_delivery_class_closing.sql";
   if(pending.includes(closingFile)){
@@ -641,6 +658,7 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     fail("requires exact PAP-2965 Sky Garden 0232-0241 admission");
   }
   for (const file of pending) {
+    if (wave.includes(file)) continue;
     if (giftFiles.includes(file)) continue;
     if (gardenWave.includes(file)) continue;
     const contents=String(migrationSources[file]);

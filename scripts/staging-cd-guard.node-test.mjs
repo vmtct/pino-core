@@ -2223,3 +2223,18 @@ test("PAP-3015 admission binds the exact predecessor, content and single pending
  assert.throws(()=>run({...src,"0248_extra.sql":"SELECT 1;"},applied),/PAP-3015/);
  assert.throws(()=>run(src,[]),/PAP-3015/);
 });
+
+test("PAP-3087 admits only exact subscription migrations and prefix retry", () => {
+  const names = ["0248_training_academy.sql","0249_subscription_v2_offers.sql","0250_historical_bill_import.sql"];
+  const sources = Object.fromEntries(names.map(file =>
+    [file, readFileSync(new URL("../migrations/" + file, import.meta.url), "utf8")]));
+  for (const n of [1, 2]) {
+    const applied = names.slice(0, n);
+    assert.deepEqual(run(sources, applied).pending, names.slice(n));
+    for (const file of names) {
+      assert.throws(() => run({...sources, [file]: sources[file] + "-- drift"}, applied), /PAP-3087/);
+    }
+    assert.throws(() => run({...sources, "0251_extra.sql": "CREATE TABLE extra(id);"}, applied), /PAP-3087/);
+  }
+  assert.equal(run(sources, names, "after").result, "PASS");
+});
