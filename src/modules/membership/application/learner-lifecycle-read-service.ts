@@ -1,3 +1,4 @@
+import { currentSubscriptionSql } from "./current-subscription-sql";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
@@ -9,6 +10,7 @@ interface StudentRow {
 }
 interface HouseRow { id: string; student_id: string; joined_at: string; }
 interface SubscriptionRow {
+  currently_active: number;
   id: string; student_profile_id: string; path_program_id: string; path_display_name: string;
   lifecycle: string; service_starts_on: string | null; contractual_starts_on: string | null; contractual_ends_on: string | null; product_plan_id: string | null; term_weeks: number | null; weekly_session_commitment: number;
   predecessor_subscription_id: string | null; transition_kind: string | null;
@@ -250,10 +252,10 @@ export class LearnerLifecycleReadService {
     if (!student) notFound("Student Profile");
     const house = await this.db.prepare(`SELECT id,student_id,joined_at FROM house_memberships WHERE student_id=?`).bind(studentId).first<HouseRow>();
     const subscriptionScope = learnerCenterScope("s.student_profile_id","s.id",centerIds);
-    const subscriptions = (await this.db.prepare(`SELECT s.id,s.student_profile_id,s.path_program_id,p.display_name path_display_name,s.lifecycle,s.service_starts_on,s.contractual_starts_on,s.contractual_ends_on,s.product_plan_id,s.term_weeks,s.weekly_session_commitment,s.predecessor_subscription_id,s.transition_kind,s.commercial_reference,s.completed_at,s.version,
+    const subscriptions = (await this.db.prepare(`SELECT ${currentSubscriptionSql} currently_active,s.id,s.student_profile_id,s.path_program_id,p.display_name path_display_name,s.lifecycle,s.service_starts_on,s.contractual_starts_on,s.contractual_ends_on,s.product_plan_id,s.term_weeks,s.weekly_session_commitment,s.predecessor_subscription_id,s.transition_kind,s.commercial_reference,s.completed_at,s.version,
       ${this.unitBalanceSql()} historical_balance
       FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id WHERE s.student_profile_id=? AND ${subscriptionScope.sql} ORDER BY s.created_at DESC,s.id DESC`)
-      .bind(studentId,...subscriptionScope.bindings).all<SubscriptionRow>()).results;
+      .bind(effectiveAt,effectiveAt,studentId,...subscriptionScope.bindings).all<SubscriptionRow>()).results;
     const subscriptionIds = subscriptions.map((row) => row.id);
     const enrollments = subscriptionIds.length
       ? (await this.db.prepare(`SELECT e.id,e.subscription_id,e.running_class_id,rc.operational_name,e.effective_from_local_date,e.effective_until_exclusive_local_date,e.planned_entry_local_time,e.planned_duration_minutes,e.predecessor_enrollment_id,e.transition_kind,e.version,rc.weekday_iso,e.created_at,e.updated_at,
@@ -266,7 +268,7 @@ export class LearnerLifecycleReadService {
     const enrollmentMap = new Map<string, EnrollmentRow[]>();
     for (const row of enrollments) enrollmentMap.set(row.subscription_id, [...(enrollmentMap.get(row.subscription_id) ?? []), row]);
     const guardians = await this.guardians(studentId, effectiveAt);
-    const activePaths = subscriptions.filter((row) => row.lifecycle === "ACTIVE").map((row) => ({ id: parseCanonicalId<"path_program">(row.path_program_id), displayName: row.path_display_name }));
+    const activePaths = subscriptions.filter((row) => row.currently_active === 1).map((row) => ({ id: parseCanonicalId<"path_program">(row.path_program_id), displayName: row.path_display_name }));
     return {
       student: { ...this.directoryItem(student, Boolean(house), uniquePaths(activePaths)), birthMonth: student.birth_month, birthDay: student.birth_day, gender: student.gender ?? null, version: student.version },
       houseMembership: house ? { id: parseCanonicalId<"house_membership">(house.id), joinedAt: house.joined_at } : null,
@@ -289,15 +291,16 @@ export class LearnerLifecycleReadService {
   }
 
   private async activePathMap(studentIds: string[], centerIds: readonly CanonicalId<"center">[] | null = null): Promise<Map<string, LearnerDirectoryItem["activePaths"]>> {
+    const instant = new Date().toISOString();
     const result = new Map<string, LearnerDirectoryItem["activePaths"]>();
     const centerScope = learnerCenterScope("s.student_profile_id","s.id",centerIds);
     for (let offset = 0; offset < studentIds.length; offset += 80) {
       const batch = studentIds.slice(offset, offset + 80);
       const rows = (await this.db.prepare(`SELECT s.student_profile_id,s.path_program_id,p.display_name
         FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id
-        WHERE s.lifecycle='ACTIVE' AND s.student_profile_id IN (${batch.map(() => "?").join(",")})
+        WHERE ${currentSubscriptionSql} AND s.student_profile_id IN (${batch.map(() => "?").join(",")})
           AND ${centerScope.sql} ORDER BY p.display_name`)
-        .bind(...batch,...centerScope.bindings)
+        .bind(instant,instant,...batch,...centerScope.bindings)
         .all<{student_profile_id:string;path_program_id:string;display_name:string}>()).results;
       for (const row of rows) result.set(row.student_profile_id, uniquePaths([...(result.get(row.student_profile_id) ?? []), { id: parseCanonicalId<"path_program">(row.path_program_id), displayName: row.display_name }]));
     }
