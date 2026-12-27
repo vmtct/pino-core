@@ -46,3 +46,13 @@ test('same occurrence only once and excess surfaced',()=>{
  assert.equal(evaluateV2(sale,'2026-12-01',[...events,{...policy,occurrenceId:'extra'}]).excess,1);
  assert.throws(()=>evaluateV2(sale,'2026-12-01',[{...policy,kind:'REGISTERED'}]));
 });
+
+test('Full Year: only the 96th distinct charge exhausts the plan',()=>{
+ const plan={...sale,purchasedSessions:96,validityMonths:12};
+ const history=Array.from({length:96},(_,i)=>({kind:'TAUGHT',occurrenceId:String(i),on:new Date(Date.UTC(2026,9,20+i)).toISOString().slice(0,10)}));
+ assert.equal(lastServiceDay(plan),'2027-10-19');
+ const partial=history.slice(0,95);
+ assert.equal(evaluateV2(plan,'2027-02-01',[...partial,history[0]]).available,1);
+ assert.equal(evaluateV2(plan,'2027-02-01',history).status,'SESSIONS_EXHAUSTED');
+ assert.equal(evaluateV2(plan,'2027-10-20',partial).status,'EXPIRED');
+});

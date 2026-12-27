@@ -1,6 +1,6 @@
 -- PAP-3072. No conversion of cadence-based contracts or implicit prices.
 CREATE TABLE subscription_v2_offers (
-  sessions INTEGER NOT NULL CHECK (sessions IN (24,36,48,60,72)),
+  sessions INTEGER NOT NULL CHECK (sessions IN (24,36,48,60,72,96)),
   validity_months INTEGER NOT NULL CHECK (validity_months IN (3,6,9,12)),
   revision INTEGER NOT NULL CHECK (typeof(revision)='integer' AND revision>0),
   price_vnd INTEGER NOT NULL CHECK (typeof(price_vnd)='integer' AND price_vnd BETWEEN 1 AND 9007199254740991),

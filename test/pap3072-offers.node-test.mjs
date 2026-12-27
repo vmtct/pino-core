@@ -18,7 +18,7 @@ const p={purchasedSessions:24,validityMonths:3,priceVnd:1000,enabled:true,expect
 test('no implicit prices, preserve quotes and reject stale updates',async()=>{
  const {db,sql}=setup();
  const offers=await listOffers(db);
- assert.equal(offers.length,20);
+ assert.equal(offers.length,24);
  assert(offers.every(x=>!x.enabled&&x.priceVnd===null));
  await assert.rejects(quoteOffer(db,24,3,0));
  await saveOffer(db,'founder',p);
@@ -39,7 +39,7 @@ test('no implicit prices, preserve quotes and reject stale updates',async()=>{
 });
 test('do not accept cadence, client actor, negative or fractional prices',async()=>{
  const {db,sql}=setup();
- for(const patch of [{cadence:2},{actor:'spoof'},{priceVnd:0},{priceVnd:1.2},{priceVnd:-1},{validityMonths:2},{purchasedSessions:96}]){
+ for(const patch of [{cadence:2},{actor:'spoof'},{priceVnd:0},{priceVnd:1.2},{priceVnd:-1},{validityMonths:2},{purchasedSessions:97}]){
   await assert.rejects(saveOffer(db,'founder',{...p,...patch}));
  }
  sql.close();
@@ -57,4 +57,19 @@ test('private staging path requires founder and billing authority',async()=>{
  assert.equal((await run()).body.data.version,1);
  assert(calls.includes('founder')&&calls.includes('billing.manage'));
  sql.close();
+});
+
+test('Full Year requires an explicit offer per validity and preserves IAP quote amounts',async()=>{
+ const {db,sql}=setup();
+ try {
+  await assert.rejects(quoteOffer(db,96,12,0));
+  for(const [version,priceVnd] of [13728000,15600000,19728000].entries()){
+   await saveOffer(db,'founder',{...p,purchasedSessions:96,validityMonths:12,priceVnd,expectedVersion:version});
+   const quote=await quoteOffer(db,96,12,version+1);
+   assert.equal(quote.priceVnd,priceVnd);
+   assert.equal(quote.label,'96 buổi học trong 12 tháng');
+   await assert.rejects(quoteOffer(db,96,9,version+1));
+  }
+  await assert.rejects(quoteOffer(db,96,12,1));
+ } finally {sql.close()}
 });

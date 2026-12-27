@@ -1,6 +1,6 @@
 // PAP-3068. Only explicitly versioned sales may use this projection.
 // All date strings are Center-local civil dates, never timestamps.
-export const sessionOptions = [24, 36, 48, 60, 72] as const;
+export const sessionOptions = [24, 36, 48, 60, 72, 96] as const;
 export const monthOptions = [3, 6, 9, 12] as const;
 
 type Terms = {
