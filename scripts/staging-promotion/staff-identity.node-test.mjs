@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {reconcile} from './staff-identity.mjs'
-const row={ref:1,qa:false,review:false,collision:false,linked:true,login:true,center:'can-tho',selected:'can-tho',role:'pa-staff@can-tho'}
+const recovery={emailMatches:true,uniqueRecipient:true,channelReady:true,activeStaff:true}
+const row={ref:1,recovery,qa:false,review:false,collision:false,linked:true,login:true,center:'can-tho',selected:'can-tho',role:'pa-staff@can-tho'}
 const center={key:row.center,active:true}
 const role={key:'pa-staff',active:true,permissionsEqual:true,scope:'CENTER'}
 const run=(patch={},c=[center],r=[role])=>reconcile([{...row,...patch}],c,r)[0]
@@ -51,4 +52,12 @@ test('reject truncated or wrong role projections even if target matches every su
   assert(compare(counts).permissionsEqual)
   for(const invalid of [undefined,{...counts,total:64,center:64},{...counts,center:8},{...counts,key:'manager'}])
     assert.throws(()=>compare(invalid))
+})
+
+test('email recovery requires separate evidence for every recipient and channel',()=>{
+  assert.equal(run({recovery:undefined}).status,'recovery-hold')
+  for(const key of Object.keys(recovery)){
+    for(const value of [false,undefined,'true'])
+      assert.equal(run({recovery:{...recovery,[key]:value}}).status,'recovery-hold')
+  }
 })

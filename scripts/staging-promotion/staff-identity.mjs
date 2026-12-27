@@ -23,7 +23,12 @@ export function reconcile(rows,centers,roles){
     const role=mapping[0]
     if(mapping.length!==1||role.active!==true||role.permissionsEqual!==true||role.scope!=='CENTER')
       return {ref:row.ref,status:'acl-hold'}
-    return {ref:row.ref,status:'planned',key,center,sessionTransfer:false,credential:credentialPlan(row.source,row.target,row.compatibility)}
+    const credential=credentialPlan(row.source,row.target,row.compatibility)
+    if(credential==='verified-reset-required' &&
+      (row.recovery?.emailMatches!==true || row.recovery?.uniqueRecipient!==true ||
+       row.recovery?.channelReady!==true || row.recovery?.activeStaff!==true))
+      return {ref:row.ref,status:'recovery-hold'}
+    return {ref:row.ref,status:'planned',key,center,sessionTransfer:false,credential}
   })
 }
 // Compare the effective Center subset, not grants for unrelated scopes.
