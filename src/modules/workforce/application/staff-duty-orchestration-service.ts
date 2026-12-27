@@ -93,15 +93,16 @@ export class WorkforceStaffDutyService {
     const leader=await this.db.prepare("SELECT l.id "+scope).bind(...args).first<{id:string}>();
     if(!leader){
       if(note!==undefined)forbidden("Active shift leader required");
-      return {eligible:false,receipt:null};
+      return {eligible:false,ready:false,receipt:null};
     }
+    const at=this.clock().toISOString();
+    const gate=await this.gate.evaluate({staffMemberId:staff,centerId:input.centerId,workDate:input.workDate,
+      timekeepingSessionId:session.id,action:"CHECK_OUT",mode:"ENFORCED",now:at});
+    const ready=gate.allowed&&!gate.blockers.length&&!gate.unavailableSources.length;
     if(note!==undefined){
       await this.authorizeSelf(principal,staff,input.centerId,"staff.timekeeping.record_self");
       if(note.trim().length<3||note.length>500)invalid("Handoff note must contain 3 to 500 characters");
-      const at=this.clock().toISOString();
-      const gate=await this.gate.evaluate({staffMemberId:staff,centerId:input.centerId,workDate:input.workDate,
-        timekeepingSessionId:session.id,action:"CHECK_OUT",mode:"ENFORCED",now:at});
-      if(!gate.allowed||gate.blockers.length||gate.unavailableSources.length)conflict("Unresolved checkout duties");
+      if(!ready)conflict("Unresolved checkout duties");
       await this.db.prepare(`INSERT INTO workforce_shift_leader_handoffs(session_id,responsibility_id,recorded_by,note,recorded_at)
         SELECT s.id,l.id,?,?,? ${scope} AND l.id=? ON CONFLICT(session_id) DO NOTHING`)
         .bind(principal.userId,note.trim(),at,...args,leader.id).run();
@@ -109,7 +110,7 @@ export class WorkforceStaffDutyService {
     const receipt=await this.db.prepare("SELECT session_id AS sessionId,note,recorded_at AS recordedAt FROM workforce_shift_leader_handoffs WHERE session_id=? AND responsibility_id=? AND recorded_by=?")
       .bind(session.id,leader.id,principal.userId).first<{sessionId:string;note:string;recordedAt:string}>();
     if(note!==undefined&&receipt?.note!==note.trim())conflict("Refresh handoff");
-    return {eligible:true,receipt};
+    return {eligible:true,ready,receipt};
   }
 
   async acknowledgeSelf(context:RequestContext,principal:AccessPrincipal,input:{centerId:CenterId;workDate:string;briefingRef:string;briefingRevision:string}) {

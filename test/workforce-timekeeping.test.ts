@@ -265,6 +265,7 @@ describe("Workforce timekeeping", () => {
       SELECT ?,id,center_id,shift_template_id,work_date,'ACTIVE',1,?,?,?,? FROM workforce_shift_assignments WHERE id=?`)
       .bind(createCanonicalId<"shift_role_assignment">(),userId,at,at,at,assignment).run();
     await expect(duty.leaderHandoff(principal,{...scope,centerId:otherCenterId},"Invalid")).rejects.toMatchObject({httpStatus:409});
+    expect((await duty.leaderHandoff(principal,scope)).ready).toBe(true);
     const first=await submit();
     expect(first.receipt?.note).toBe("Complete");
     expect(await submit()).toEqual(first);
