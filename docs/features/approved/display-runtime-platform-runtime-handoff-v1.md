@@ -98,3 +98,17 @@ All four P1 blockers and both material P2 findings from the single independent r
 
 ## Independent audit
 Exactly one independent Codex review round is required for this material Class C slice. Its findings are remediated without a second review round, then final descendant heads are self-tested and sealed.
+
+## PAP-1438 · House advertising pilot (PAP-1443 Pinoria TV Ads)
+
+The Core service exposes an optional internal PNG campaign for one verified House Ambient instance per Center. Pi3 display labels are never identifiers. A caller supplies the canonical centerId and policyRef on each request. Only explicitly listed TV_ADS_PILOT_CENTERS on Staging are eligible. No default, production fallback, role grant, device enrollment or change to Presence.
+
+The paths below are relative to the existing Founder or TOS service binding under pinoria/tv-ads/house/. Founder requires global Founder admission, Center authority and TV configuration view or publish permission. TOS requires active assigned staff, Center policy read, and pinoria.tv.ads.receipt for playback mutations. Support sessions cannot play ads.
+
+- Founder GET head returns the active revision, version summaries and recent receipts.
+- Founder POST publish requires expectedRevision, approved=true, startMs and endMs in UTC epoch milliseconds, and pngBase64 (16 by 9 PNG, up to 2 MB). The immutable image key is scoped by Center and content digest. The fixed pilot runs 15 seconds per start, at most once per five minutes, twelve starts per rolling hour and twenty per Vietnam calendar day.
+- Founder POST withdraw takes expectedRevision. POST rollback also takes restoreRevision and only restores a nonexpired campaign as a new revision.
+- TOS GET next returns ad=null or one authorized creative with expiry. Decode locally before POST start with revision and unique opaque playId. Only an explicit started response with duplicate=false permits rendering. Never begin if Welcome, Gift, Farewell or a critical state is pending. On denial, conflict, expiry or media failure, keep House running.
+- TOS POST finish takes playId and outcome completed, interrupted or skipped. Welcome always preempts. A start consumes frequency budget even when interrupted. Retries reuse the play ID. No learner identifiers are accepted.
+
+Private R2 holds content-addressed media and one conditional state object per Center containing revisions, audit actor and playback receipts. Concurrent updates require a reread after conflict. Receipts are pruned after seven days when another start occurs. The pilot covers one creative and one campaign slot. Multi-campaign scheduling, MP4 and simulated attendance rules remain local to Pi3. No player integration or activation is implied by the API.

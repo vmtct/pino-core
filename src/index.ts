@@ -7,6 +7,7 @@ import { dispatchFounderPathDirectoryRead } from "./transport/founder/founder-pa
 import { dispatchFounderMissionAssignmentRead } from "./transport/founder/founder-mission-assignment-read";
 import { dispatchFounderTvConfigRead } from "./transport/founder/founder-tv-config-read";
 import { dispatchFounderTvPolicyDirectoryRead } from "./transport/founder/founder-tv-policy-directory-read";
+import { dispatchHouseAds } from "./transport/tos/house-ads";
 import { dispatchFounderTvLogicalVisibility } from "./transport/founder/founder-tv-logical-visibility";
 import { dispatchFounderTvPublishedPolicyRead } from "./transport/founder/founder-tv-published-policy-read";
 import { dispatchFounderTvHealthRead } from "./transport/founder/founder-tv-health-read";
@@ -103,6 +104,8 @@ export class FounderControlPlane extends GreenfieldGuardedEntrypoint {
     // Keep HO read errors on the typed FounderResponse contract; never leak a raw
     // service exception or partially disclose private evidence to HO callers.
     try {
+      const ads = await dispatchHouseAds(this.env, request, principal, new AccessService(this.env.DB), {surface:"HO"});
+      if (ads) return ads;
       const publishedPolicy = await dispatchFounderTvPublishedPolicyRead(this.env, request, principal, new AccessService(this.env.DB));
       if (publishedPolicy) return publishedPolicy;
       const logicalVisibility = await dispatchFounderTvLogicalVisibility(this.env, request, principal, new AccessService(this.env.DB));
