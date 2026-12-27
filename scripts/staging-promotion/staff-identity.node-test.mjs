@@ -20,15 +20,16 @@ import {mapCenterRole,credentialPlan} from './staff-identity.mjs'
 const perm={k:'view',kind:'read',app:'BO',scopes:'["CENTER"]',policy:null}
 test('no scope widening and no implicit grant',()=>{
   const global={...perm,k:'admin',scopes:'["GLOBAL"]'}
-  const map=assigned=>mapCenterRole('manager',[perm,global],[perm],assigned)
+  const single={key:'manager',total:1,center:1}
+  const map=assigned=>mapCenterRole('manager',[perm,global],[perm],assigned,{...single,total:2})
   assert.deepEqual(map([perm]).outside,['admin'])
   assert(map([perm]).permissionsEqual)
   for(const grants of [null,[],[perm,global],[{...perm,policy:'self'}]])
     assert(!map(grants).permissionsEqual)
   assert.throws(()=>map([perm,perm]))
-  assert.deepEqual(mapCenterRole('manager',[perm],[],[]).missing,['view'])
+  assert.deepEqual(mapCenterRole('manager',[perm],[],[],single).missing,['view'])
   for(const patch of [{kind:'mutation'},{app:'TOS'},{scopes:'["GLOBAL"]'},{policy:'self'}])
-    assert.deepEqual(mapCenterRole('manager',[perm],[{...perm,...patch}],[]).changed,['view'])
+    assert.deepEqual(mapCenterRole('manager',[perm],[{...perm,...patch}],[],single).changed,['view'])
 })
 test('matching parameters are not proof of password compatibility',()=>{
   const p={kdf:'PBKDF2_SHA256',iterations:100000,pv:1,reset:0}
@@ -41,4 +42,13 @@ test('matching parameters are not proof of password compatibility',()=>{
 test('explicit mock and QA excluded before scope review',()=>{
   assert.equal(run({mock:true}).status,'exclude-qa')
   assert.equal(run({selected:'qa'}).status,'exclude-qa')
+})
+
+test('reject truncated or wrong role projections even if target matches every supplied grant',()=>{
+  const subset=Array.from({length:9},(_,i)=>({...perm,k:'view.'+i}))
+  const compare=counts=>mapCenterRole('pa-staff',subset,subset,subset,counts)
+  const counts={key:'pa-staff',total:9,center:9}
+  assert(compare(counts).permissionsEqual)
+  for(const invalid of [undefined,{...counts,total:64,center:64},{...counts,center:8},{...counts,key:'manager'}])
+    assert.throws(()=>compare(invalid))
 })

@@ -27,7 +27,9 @@ export function reconcile(rows,centers,roles){
   })
 }
 // Compare the effective Center subset, not grants for unrelated scopes.
-export function mapCenterRole(key,source,catalog,assigned){
+export function mapCenterRole(key,source,catalog,assigned,counts){
+  // Counts must come from an independent aggregate over the active source role.
+  assert(counts?.key===key && counts.total===source.length,'Incomplete source role')
   assert(['manager','pa-staff'].includes(key))
   function index(list){
     const result=new Map()
@@ -49,6 +51,7 @@ export function mapCenterRole(key,source,catalog,assigned){
     else if(dst.get(k).signature!==v.signature)changed.push(k)
     else planned.push(k)
   }
+  assert(counts.center===src.size-outside.length,'Incomplete Center permissions')
   for(const k of grants.keys())if(!planned.includes(k))extra.push(k)
   const ready=planned.length>0&&!missing.length&&!changed.length&&!extra.length&&
     planned.every(k=>grants.get(k)?.signature===src.get(k).signature)
