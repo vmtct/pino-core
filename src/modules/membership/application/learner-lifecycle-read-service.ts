@@ -243,6 +243,40 @@ export class LearnerLifecycleReadService {
     return{items,limit,total:Number(totalRow?.total??0),nextCursor:last?{createdAt:last.created_at,id:parseCanonicalId<"subscription">(last.id)}:null};
   }
 
+  async scheduleForPage(centerId: CanonicalId<"center">, items: SubscriptionDirectoryPage["items"]) {
+    const scope = learnerCenterScope("student_profiles.id", null, [centerId]);
+    const groups = new Map(items.map(item => [String(item.id), {
+      studentId: item.studentProfileId, subscriptionId: item.id, enrollments: [] as ReturnType<typeof mapEnrollment>[],
+    }]));
+    // Keep each statement below the D1 binding limit. An authorized subscription
+    // may have no classes here, but its student must still pass lifecycle scope.
+    for (let offset = 0; offset < items.length; offset += 60) {
+      const ids = items.slice(offset, offset + 60).map(item => item.id);
+      const rows = await this.db.prepare(`SELECT owner.id owner_id, owner.student_profile_id learner_id, local.*
+        FROM subscriptions owner JOIN student_profile_identity_view student_profiles ON student_profiles.id=owner.student_profile_id
+        LEFT JOIN (
+          SELECT e.id,e.subscription_id,e.running_class_id,rc.operational_name,e.effective_from_local_date,e.effective_until_exclusive_local_date,e.planned_entry_local_time,e.planned_duration_minutes,e.predecessor_enrollment_id,e.transition_kind,e.version,rc.weekday_iso,e.created_at,e.updated_at,
+          CASE WHEN rc.delivery_topology='FLEXIBLE_STUDIO' THEN e.planned_entry_local_time ELSE rc.window_starts_local END schedule_starts_local,
+          CASE WHEN rc.delivery_topology='FLEXIBLE_STUDIO' THEN strftime('%H:%M',e.planned_entry_local_time,'+'||e.planned_duration_minutes||' minutes') ELSE rc.window_ends_local END schedule_ends_local
+          FROM enrollments e JOIN running_classes rc ON rc.id=e.running_class_id
+          WHERE rc.center_id=? AND e.subscription_id IN (${ids.map(() => "?").join(",")})
+        ) local ON local.subscription_id=owner.id
+        WHERE owner.center_id=? AND owner.id IN (SELECT value FROM json_each(?)) AND ${scope.sql}
+        ORDER BY local.effective_from_local_date DESC, local.id DESC`)
+        .bind(centerId, ...ids, centerId, JSON.stringify(ids), ...scope.bindings)
+        .all<EnrollmentRow & {owner_id:string; learner_id:string}>();
+      const found = new Set<string>();
+      for (const row of rows.results) {
+        const group = groups.get(row.owner_id);
+        if (!group || group.studentId !== row.learner_id) notFound("Student Profile");
+        found.add(row.owner_id);
+        if (row.id !== null) group.enrollments.push(mapEnrollment(row));
+      }
+      if (found.size !== ids.length) notFound("Student Profile");
+    }
+    return [...groups.values()];
+  }
+
   async lifecycle(studentId: CanonicalId<"student_profile">, effectiveAt = new Date().toISOString(), centerScope: CanonicalId<"center"> | readonly CanonicalId<"center">[] | null = null): Promise<LearnerLifecycleProjection> {
     const centerIds = normalizeCenterIds(Array.isArray(centerScope) ? centerScope : centerScope ? [centerScope] : null);
     const studentScope = learnerCenterScope("student_profiles.id",null,centerIds);
