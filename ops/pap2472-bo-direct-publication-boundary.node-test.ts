@@ -89,7 +89,7 @@ void test("PAP-2472 wrong or ambiguous receipt rejected, response excludes extra
 });
 
 import {dispatchBoPostDraft} from "../src/transport/bo/piner-post-draft-transport";
-test("PAP-2472 BO dispatcher validates scope and method before storage access",async()=>{
+void test("PAP-2472 BO dispatcher validates scope and method before storage access",async()=>{
  const env={MEMBER_MEDIA:{},MEMBER_MEDIA_BUCKET_IDENTITY:"synthetic",DB:{}} as unknown as Parameters<typeof dispatchBoPostDraft>[0];
  const call=(r:BoAccessRequest)=>dispatchBoPostDraft(env,ctx,{} as Parameters<typeof dispatchBoPostDraft>[2],principal,r);
  await assert.rejects(call({...publish,resource:{centerId:id(99)}}),status(403));
