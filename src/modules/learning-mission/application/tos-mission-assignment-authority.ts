@@ -67,7 +67,11 @@ export class TosMissionAssignmentAuthority {
     LIMIT 1`).bind(runningClassId,p.staffMemberId,centerId,scope.localDate).first<{id:string}>();
    if(!teacher)deny('MISSION_ASSIGNMENT_TEACHER_RESPONSIBILITY_DENIED');
   }
-  const day=await this.projector.projectDay({centerId,localDate:scope.localDate,asOfEffectiveInstant:new Date().toISOString()});
+  // A read verifies one occurrence. Avoid resolving unrelated rosters in this Center.
+  const input={centerId,localDate:scope.localDate,asOfEffectiveInstant:new Date().toISOString()};
+  const day=options.operation==='READ'
+    ? await this.projector.projectDay(input,runningClassId)
+    : await this.projector.projectDay(input);
   const item=day.occurrences.find(o=>o.runningClassId===runningClassId&&o.teachingContextKey===scope.teachingContextKey);
   if(day.centerId!==centerId||day.localDate!==scope.localDate||!item||
    item.occurrence.status!=='PROJECTED'||item.occurrence.centerId!==centerId||
