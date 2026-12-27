@@ -22,13 +22,22 @@ export async function sendPacket(req,cap) {
   assert.equal(profile.worker,req.target.worker)
   assert.equal(profile.environment,'production')
   assert(Array.isArray(profile.bindings)&&profile.bindings.length)
+  // Never rely on stale profile values inherited from the serving Worker.
+  const pinned=role==='core'?[]:[
+    {type:'assets',name:'ASSETS'},
+    {type:'plain_text',name:'CORE_PROFILE',text:'pino-core-production'},
+    {type:'plain_text',name:'RELEASE_PROFILE',text:role+'-production'}
+  ]
   if(role==='founder'){
     const expected=Object.entries(req.target.services).map(([name,b])=>({type:'service',name,...b}))
     expected.push({type:'plain_text',name:'APP_ENV',text:'production'},
-      {type:'plain_text',name:'HO_PRODUCTION_ADMISSION',text:'disabled'})
+      {type:'plain_text',name:'HO_PRODUCTION_ADMISSION',text:'disabled'},...pinned)
     assert.deepEqual(profile.bindings,expected)
   }else {
-    assert(profile.bindings.every(b=>b.type==='inherit'&&Object.keys(b).sort().join(',')==='name,type'))
+    const inherited=profile.bindings.slice(0,profile.bindings.length-pinned.length)
+    assert(inherited.length>0)
+    assert.deepEqual(profile.bindings.slice(inherited.length),pinned)
+    assert(inherited.every(b=>b.type==='inherit'&&Object.keys(b).sort().join(',')==='name,type'))
   }
   assert.equal(new Set(profile.bindings.map(b=>b.name)).size,profile.bindings.length)
   const metadata={main_module:'worker.candidate.js',compatibility_date:profile.date,

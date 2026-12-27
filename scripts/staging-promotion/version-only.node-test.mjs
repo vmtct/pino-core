@@ -87,9 +87,12 @@ test('HO provisioning and Web preview changes are separate holds',()=>{
 import {sendPacket} from './version-packet.mjs'
 for(const role of Object.keys(targets()))test(role+' multipart transport only',async()=>{
   const x=setup(role),{target,account}=x.grant
+  const pinned=role==='core'?[]:[{type:'assets',name:'ASSETS'},
+    {type:'plain_text',name:'CORE_PROFILE',text:'pino-core-production'},
+    {type:'plain_text',name:'RELEASE_PROFILE',text:role+'-production'}]
   const bindings=role==='founder'?[...Object.entries(target.services).map(([name,b])=>({type:'service',name,...b})),
-    {type:'plain_text',name:'APP_ENV',text:'production'},{type:'plain_text',name:'HO_PRODUCTION_ADMISSION',text:'disabled'}]:
-    [{type:'inherit',name:'DB'}]
+    {type:'plain_text',name:'APP_ENV',text:'production'},{type:'plain_text',name:'HO_PRODUCTION_ADMISSION',text:'disabled'},...pinned]:
+    [{type:'inherit',name:'DB'},...pinned]
   const profile={worker:target.worker,environment:'production',bindings,date:'2026-08-11',flags:['nodejs_compat']}
   const cap={role,operation,account,profile,profileHash:hash(JSON.stringify(profile)),digest:hash(role),
     module:hash(role),readModule:b=>b,assetTicket:role==='core'?undefined:{
@@ -109,6 +112,16 @@ for(const role of Object.keys(targets()))test(role+' multipart transport only',a
     await assert.rejects(sendPacket({...req,path:req.path+'/deployments'},cap))
     await assert.rejects(sendPacket(req,{...cap,module:hash('tamper')}))
     if(role!=='core')await assert.rejects(sendPacket(req,{...cap,assetTicket:undefined}))
+    if(role!=='core'){
+      for(const change of [bindings.slice(0,-1),bindings.filter(b=>b.name!=='ASSETS'),
+        bindings.map(b=>b.name==='CORE_PROFILE'?{...b,text:'pino-core-staging'}:b)]){
+        const wrong={...profile,bindings:change}
+        let sent=false
+        const post=()=>{sent=true;throw Error('unexpected post')}
+        await assert.rejects(sendPacket(req,{...cap,post,profile:wrong,profileHash:hash(JSON.stringify(wrong))}))
+        assert.equal(sent,false)
+      }
+    }
     return sendPacket(req,cap)
   }
   assert.equal((await x.run()).status,'NON_SERVING')
