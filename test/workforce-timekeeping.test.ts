@@ -1,4 +1,6 @@
 import { env } from "cloudflare:test";
+import { WorkforceStaffDutyService } from "../src/modules/workforce/application/staff-duty-orchestration-service";
+import { WorkforceStaffDutyGateService } from "../src/modules/workforce/application/staff-duty-gate-service";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
@@ -246,6 +248,31 @@ describe("Workforce timekeeping", () => {
     const scoped = new WorkforceTimekeepingService(db, scopedAuthorizer, new StaffMemberService(db), centerTime, () => now);
     await expect(scoped.getCurrentSelfSession(principal)).rejects.toMatchObject({ code: "ACCESS_SURFACE_DENIED" });
     await expect(scoped.getCurrentSelfSession(principal, centerId)).resolves.toBeNull();
+  });
+
+  it("only the current assigned leader can sign once and handoff does not clock out",async()=>{
+    const assignment=await activeAssignment();
+    const session=await service.checkInSelf(context(),principal,centerId,assignment);
+    const scope={centerId,workDate:session.workDate,sessionId:session.id};
+    const duty=new WorkforceStaffDutyService(db,authorizer,{getBriefing:()=>Promise.resolve(null)},new WorkforceStaffDutyGateService(),
+      {authorize:()=>Promise.resolve()},()=>now);
+    const submit=(note="Complete")=>duty.leaderHandoff(principal,scope,note);
+    expect((await duty.leaderHandoff(principal,scope)).eligible).toBe(false);
+    await expect(submit()).rejects.toMatchObject({httpStatus:403});
+    const at=now.toISOString();
+    await db.prepare(`INSERT INTO workforce_shift_leader_responsibilities
+      (id,shift_assignment_id,center_id,shift_template_id,work_date,status,version,assigned_by_user_id,assigned_at,created_at,updated_at)
+      SELECT ?,id,center_id,shift_template_id,work_date,'ACTIVE',1,?,?,?,? FROM workforce_shift_assignments WHERE id=?`)
+      .bind(createCanonicalId<"shift_role_assignment">(),userId,at,at,at,assignment).run();
+    await expect(duty.leaderHandoff(principal,{...scope,centerId:otherCenterId},"Invalid")).rejects.toMatchObject({httpStatus:409});
+    const first=await submit();
+    expect(first.receipt?.note).toBe("Complete");
+    expect(await submit()).toEqual(first);
+    expect(await duty.leaderHandoff(principal,scope)).toEqual(first);
+    await expect(submit("Different")).rejects.toMatchObject({httpStatus:409});
+    expect((await service.getCurrentSelfSession(principal))?.id).toBe(session.id);
+    await closeCurrent();
+    await expect(submit()).rejects.toMatchObject({httpStatus:409});
   });
 
   it("scopes staff review requests without changing clock facts",async()=>{

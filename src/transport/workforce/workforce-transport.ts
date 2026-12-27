@@ -215,6 +215,12 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   }
   if (path === "availability/items" && method === "PUT") return { data: await shifts.replaceOwnAvailabilityItems(principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion), availabilityItems(input.items)) };
   if (path === "availability/submit" && method === "POST") return { data: await shifts.submitOwnAvailability(context, principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion)) };
+  if(path==="duty/leader-handoff"&&env.APP_ENV==="staging"&&principal.externalProvider!=="support"&&(method==="GET"||method==="POST")){
+    if(Object.keys(input).some(k=>!["centerId","workDate","sessionId"].includes(k)&&!(method==="POST"&&k==="note")))invalid("Unexpected handoff field");
+    return {data:await duty.leaderHandoff(principal,{centerId:parseCanonicalId<"center">(stringField(input.centerId)),
+      workDate:stringField(input.workDate),sessionId:parseCanonicalId<"timekeeping_session">(stringField(input.sessionId))},
+      method==="POST"?stringField(input.note):undefined)};
+  }
   if (path === "duty/board" && method === "GET") return { data: await duty.getSelfBoard(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), workDate: stringField(input.workDate), ...(input.action === undefined ? {} : { action: dutyAction(input.action) }), ...(input.milestoneRef === undefined ? {} : { milestoneRef: optionalStringField(input.milestoneRef) }) }) };
   if (path === "duty/briefing/acknowledge" && method === "POST") return { data: await duty.acknowledgeSelf(context, principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), workDate: stringField(input.workDate), briefingRef: stringField(input.briefingRef), briefingRevision: stringField(input.briefingRevision) }) };
   if (path === "duty/checkout-exceptions" && method === "POST") return { data: await duty.requestCheckoutException(context, principal, { reason: stringField(input.reason) }) };
