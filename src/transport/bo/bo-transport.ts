@@ -132,7 +132,8 @@ async function executeBoWithPrincipal(
             .first<{ displayName: string; status: string; department: string | null; roleLabel: string | null; employmentType: string | null }>()
         : null;
 
-      const entitlement = await access.getEntitlementProjection(principal, {});
+      const entitlement = await access.getEntitlementProjection(principal, {}, null, undefined,
+        env.APP_ENV==="staging"&&request.resource?.centerId ? boResourceContext(request.resource) : undefined);
       // PAP-1404: only an explicitly requested Center receives a Center-specific Student edit capability.
       // The legacy unscoped permissionKeys projection remains unchanged for other BO consumers.
       const scopedBirthEditAllowed = request.resource?.centerId
@@ -154,6 +155,7 @@ async function executeBoWithPrincipal(
             surface: "BO",
             entitled: true,
             permissionKeys: entitlement.permissionKeys,
+            ...(entitlement.boMenu?{boMenu:entitlement.boMenu}:{}),
             ...(scopedBirthEditAllowed === null ? {} : { studentBirthProfileEditAllowed: scopedBirthEditAllowed }),
             ...(scopedStudentEditAllowed === null ? {} : { studentProfileEditAllowed: scopedStudentEditAllowed }),
           },

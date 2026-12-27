@@ -321,11 +321,22 @@ export class AccessService {
     resource: AccessResourceContext,
     staffMemberProof: StaffMemberAccessProof | null = null,
     at = new Date().toISOString(),
-  ): Promise<{ tos: boolean; bo: boolean; permissionKeys: string[] }> {
+    menuScope?: AccessResourceContext,
+  ): Promise<{ tos: boolean; bo: boolean; permissionKeys: string[];
+    boMenu?:{centerId:string;guests:boolean;posts:boolean;workshop:boolean;audit:boolean} }> {
     const grants = await this.repository.listEffectiveGrants(principal.userId, at);
     const tos = evaluateSurfaceEntitlement(principal, "TOS", resource, grants, staffMemberProof).allowed;
     const bo = evaluateSurfaceEntitlement(principal, "BO", resource, grants, staffMemberProof).allowed;
-    return { tos, bo, permissionKeys: [...new Set(grants.map((grant) => grant.permissionKey))].sort() };
+    // Hints can skip denied list probes. Never use them to admit a read or write.
+    const allowed=(permission:string,scope:AccessResourceContext)=>evaluateFeatureAuthorization(principal,permission,scope,grants).allowed;
+    const boMenu=menuScope?.centerId?{
+      centerId:menuScope.centerId,
+      guests:allowed("identity.mytime_guest.view",menuScope),
+      posts:allowed("piner.post.view",menuScope),
+      workshop:allowed("learning.mytime_workshop.bo_view",menuScope),
+      audit:allowed("access.audit.view",{}),
+    }:undefined;
+    return { tos, bo, ...(boMenu?{boMenu}:{}), permissionKeys: [...new Set(grants.map((grant) => grant.permissionKey))].sort() };
   }
 
   async listUsers(principal: AccessPrincipal, resource: AccessResourceContext): Promise<unknown[]> {
