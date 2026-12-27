@@ -55,3 +55,32 @@ for(const [name,change] of Object.entries({
   loss:(m,r)=>r.recovery.rpoSeconds=1,
   stale:(m,r)=>r.recovery.validUntil=99
 })) test('reject '+name,t=>assert.throws(fixture(t,change)))
+
+function firstHO(m,r){
+  const state={mode:'remain-unbound',target:targets().founder,deployedOn:null,
+    serving:[],routes:[],domains:[],workersDev:false,previews:false,admission:'disabled'}
+  m.observed.founder=state
+  m.rollback.founder=structuredClone(state)
+  const set=hash(JSON.stringify([m.release,m.rollback]))
+  for(const key of ['qa','policy','recovery'])r[key].set=set
+  r['rollback-founder']={set,role:'founder',lane:'rollback',mode:state.mode,
+    observed:state,restored:true,expiresAt:200}
+}
+test('first HO rollback requires a closed unbound state',t=>{
+  assert.equal(fixture(t,firstHO)().releaseApproved,false)
+})
+for(const [key,value] of Object.entries({deployedOn:'prior',serving:[1],domains:['ho'],
+  routes:['*'],workersDev:true,previews:true,admission:'enabled'})){
+  test('reject unbound HO with '+key,t=>{
+    const run=fixture(t,(m,r)=>{
+      firstHO(m,r)
+      for(const lane of [m.observed,m.rollback])lane.founder[key]=value
+    })
+    assert.throws(run)
+  })
+}
+for(const [key,value] of Object.entries({set:'wrong',expiresAt:100,restored:false})){
+  test('reject rollback receipt '+key,t=>{
+    assert.throws(fixture(t,(m,r)=>{firstHO(m,r);r['rollback-founder'][key]=value}))
+  })
+}

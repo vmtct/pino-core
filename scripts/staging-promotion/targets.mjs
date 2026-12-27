@@ -30,6 +30,12 @@ export function compare({release,rollback,observed}) {
   for (const set of [observed,release,rollback]) {
     assert.deepEqual(Object.keys(set).sort(),[...roles].sort())
     for (const k of roles) {
+      if(k==='founder'&&set!==release&&set[k].mode==='remain-unbound'){
+        assert.deepEqual(set[k],{mode:'remain-unbound',target:expected.founder,
+          deployedOn:null,serving:[],routes:[],domains:[],workersDev:false,
+          previews:false,admission:'disabled'})
+        continue
+      }
       assert.deepEqual(Object.keys(set[k]).sort(),['digest','target','version'])
       assert.deepEqual(set[k].target,expected[k],k+' target mismatch')
       assert.match(set[k].version,/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/)
