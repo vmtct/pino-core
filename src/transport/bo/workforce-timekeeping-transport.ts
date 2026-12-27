@@ -72,7 +72,8 @@ export async function dispatchWorkforceTimekeepingTransport(
       ...optionalOffset(body, parsed.query),
       ...optionalStringField(body, parsed.query, "cursor"),
     };
-    const page = await new WorkforceTimekeepingManagerReadService(env.DB, access).list(principal, input);
+    const page = await new WorkforceTimekeepingManagerReadService(env.DB, access).list(principal, input,
+      (context.environment==="staging"||context.environment==="development") && principal.externalProvider==="local_password" && !(context.actor?.actorType==="user" && context.actor.support));
     return { status: 200, body: { data: page } };
   }
   const missedMatch = /^workforce\/timekeeping\/([0-9a-f-]{36})\/resolve-missed-checkout$/.exec(parsed.path);
