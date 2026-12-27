@@ -23,7 +23,7 @@ function setup(role='core'){
   const grant={mode:'VERSION_ONLY',traffic:false,role,account:'a'.repeat(32),operation,
     target:targets()[role],baseline:structuredClone(state),manifest:hash(bytes),expires:'2099-01-01'}
   let calls=0,reserved=false
-  const op={admit:()=>grant,observe:()=>state,reserve:()=>!reserved&&(reserved=true),
+  const op={acquireWorker:()=>()=>{},admit:()=>grant,observe:()=>state,reserve:()=>!reserved&&(reserved=true),
     postVersion:req=>{
       calls++
       assert.equal(req.path,'/accounts/'+grant.account+'/workers/scripts/'+grant.target.worker+'/versions')
@@ -55,7 +55,7 @@ for(const [name,change] of Object.entries({
   missingTeam:x=>delete x.archives.team,
   changedWeb:x=>x.archives.web=Buffer.from('changed'),
   pin:x=>x.grant.manifest=hash('wrong'),
-  race:x=>x.op.reserve=()=>{x.state.latest=next;return true}
+  race:x=>x.op.reserve=()=>{x.state.deployment=next;return true}
 }))test('reject '+name,async()=>{
   const x=setup()
   change(x)
@@ -188,4 +188,53 @@ test('receipt cannot certify another operation',async()=>{
   a.op.record=r=>record({...r,operation:old})
   await assert.rejects(a.run())
   assert.equal(b.rows.size,1)
+})
+
+for(const role of Object.keys(targets()))test('candidate churn '+role,async()=>{
+  const x=setup(role),send=x.op.postVersion
+  const other='44444444-4444-4444-8444-444444444444'
+  x.state.latest=other
+  let held=false
+  x.op.acquireWorker=(account,name)=>{
+    assert.equal(name,targets()[role].worker)
+    assert.equal(account,x.grant.account)
+    held=true
+    return ()=>{held=false}
+  }
+  x.op.reserve=()=>{assert(held);x.state.latest=operation;return true}
+  x.op.postVersion=async req=>{const r=await send(req);x.state.latest=other;return r}
+  x.op.record=()=>{assert(held);return true}
+  assert.equal((await x.run()).version,next)
+  assert(!held)
+})
+test('busy Worker cannot reserve',async()=>{
+  const x=setup()
+  x.op.acquireWorker=()=>{throw Error('busy')}
+  x.op.reserve=()=>assert.fail()
+  await assert.rejects(x.run(),/busy/)
+  assert.equal(x.calls(),0)
+})
+for(const key of ['bindingHash','providerDigest','routes','access','deployment','serving'])test('unlock on drift '+key,async()=>{
+  const x=setup(),read=x.op.readVersion
+  let released=0
+  x.op.acquireWorker=()=>()=>{released++}
+  x.op.readVersion=()=>{x.state[key]='changed';return read()}
+  await assert.rejects(x.run())
+  assert.equal(released,1)
+})
+import {workerMutex} from './version-mutex.mjs'
+import {mkdtemp,rmdir} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+test('separate workers run concurrently, same worker excludes and stale release fails',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'pap3082-'))
+  const take=workerMutex(root),account='a'.repeat(32)
+  const core=await take(account,'pino-core'),team=await take(account,'pino-team-os')
+  await assert.rejects(workerMutex(root)(account,'pino-core'),{code:'EEXIST'})
+  await core()
+  const again=await take(account,'pino-core')
+  await assert.rejects(core())
+  await again()
+  await team()
+  await rmdir(root)
 })

@@ -53,7 +53,8 @@ export function isolation(role,s){
     assert.equal(s.admission,'disabled')
     if(s.serving.length===0){
       assert.equal(s.deployment,null)
-      assert.equal(s.latest,null)
+      assert.equal(s.version,null)
+      if(s.latest!==null)assert.match(s.latest,uuid)
       return {worker,rollback:'remain-unbound'}
     }
   }
@@ -64,6 +65,14 @@ export function isolation(role,s){
   assert.match(s.providerDigest,digest)
   assert.match(s.bindingHash,digest)
   return {worker,rollback:s.version}
+}
+
+// Only the candidate pointer may move independently of serving state.
+export function servingBaseline(snapshot){
+  const copy=structuredClone(snapshot)
+  if(copy.latest!==null||copy.serving?.length!==0)assert.match(copy.latest,uuid)
+  delete copy.latest
+  return copy
 }
 
 // The trusted caller supplies authenticated observations, a single-use durable
@@ -79,26 +88,38 @@ export async function uploadOne(role,bytes,archives,operator){
   assert.deepEqual(grant.target,targets()[role])
   const items=verifySet(bytes,grant.manifest,archives)
   const item=items[role]
+  const release=await operator.acquireWorker(grant.account,grant.target.worker)
+  assert.equal(typeof release,'function')
+  try{
+    return await sendLocked(role,archives,operator,grant,item)
+  }finally{
+    await release()
+  }
+}
+
+async function sendLocked(role,archives,operator,grant,item){
   const before=structuredClone(await operator.observe(role))
-  assert.deepEqual(before,grant.baseline)
+  const stable=servingBaseline(before)
+  assert.deepEqual(stable,servingBaseline(grant.baseline))
   const plan=isolation(role,before)
   assert(!plan.hold,plan.hold)
   const path='/accounts/'+grant.account+'/workers/scripts/'+plan.worker+'/versions'
   const bundle=Buffer.from(archives[role])
   assert.equal(hash(bundle),item.digest)
   const intent={operation:grant.operation,manifest:grant.manifest,role,path,
-    digest:item.digest,module:item.module,rollback:plan.rollback,baseline:before}
+    digest:item.digest,module:item.module,rollback:plan.rollback,baseline:stable}
   assert.equal(await operator.reserve(structuredClone(intent)),true)
-  assert.deepEqual(await operator.observe(role),before)
+  const pre=structuredClone(await operator.observe(role))
+  assert.deepEqual(servingBaseline(pre),stable)
   assert(Date.parse(grant.expires)>Date.now()&&Date.parse(item.expires)>Date.now())
   const result=await operator.postVersion({path,method:'POST',redirect:'error',
     bindings_inherit:'strict',operation:grant.operation,bundle,item,target:grant.target})
   assert.match(result.id,uuid)
-  assert(![before.latest,before.version].includes(result.id))
+  assert(![grant.baseline.latest,pre.latest,before.latest,before.version].includes(result.id))
   const proof=await operator.readVersion(role,result.id)
   assert.deepEqual(proof,{id:result.id,worker:plan.worker,operation:grant.operation,
     digest:intent.digest,module:intent.module,target:targets()[role]})
-  assert.deepEqual(await operator.observe(role),{...before,latest:result.id})
+  assert.deepEqual(servingBaseline(await operator.observe(role)),stable)
   const receipt={...intent,version:result.id,status:'NON_SERVING',releaseApproved:false}
   assert.equal(await operator.record(structuredClone(receipt)),true)
   return receipt
