@@ -119,14 +119,28 @@ test('PMS private Reader enforces assignment, ACL and active version without a p
   x.dbNative.prepare("INSERT INTO learning_missions VALUES (?,?,?,1,'ACTIVE')").run(M,'AC','Lesson');
   const data={schema:'pino.lesson/1',missionId:M,code:'AC',version:1,revision:1,sections:Array.from({length:8},(_,i)=>({heading:String(i),markdown:'- [ ] A',checklist:['A']}))};
   const raw=JSON.stringify(data),sha256=(await import('node:crypto')).createHash('sha256').update(raw).digest('hex');
-  let gets=0;
-  const reader=createPublishedLessonReader(x.deps,{get:async key=>{if(key==="lessons/registry/v1.json")return {etag:"one",size:200,json:async()=>({schema:"pino.lesson-registry/1",entries:[{...data,sha256}]})};gets++;return {size:raw.length,text:async()=>raw}}},{...data,sha256});
+  let gets=0,permissions=0,proofs=0,revoke=false;
+  const permission=x.deps.authorizeLessonRead,proof=x.deps.getProof;
+  x.deps.getProof=async(...args)=>{
+   proofs++;
+   await Promise.resolve();
+   assert.equal(permissions,proofs,"lesson authorization starts before proof resolves");
+   return proof(...args);
+  };
+  x.deps.authorizeLessonRead=async(...args)=>{permissions++;return permission(...args)};
+  const reader=createPublishedLessonReader(x.deps,{get:async key=>{if(key==="lessons/registry/v1.json")return {etag:"one",size:200,json:async()=>({schema:"pino.lesson-registry/1",entries:[{...data,sha256}]})};gets++;if(revoke)x.setFeature(false);return {size:raw.length,text:async()=>raw}}},{...data,sha256});
   const read=()=>dispatchCoreMissionLessonCandidate(reader,{...ctx,environment:'staging'},principal,{path:route(),method:'GET'}).catch(e=>e);
   const result=await read();
   assert.equal(result.status,200);assert.equal((await result.json()).data.blocks.length,16);
+  assert.equal(proofs,2);assert.equal(permissions,2);
   x.setFeature(false);assert.notEqual((await read()).status,200);x.setFeature(true);
+  assert.equal(gets,1);
+  revoke=true;
+  assert.notEqual((await read()).status,200);
+  assert.equal(gets,2);
+  x.setFeature(true);revoke=false;
   x.dbNative.exec("UPDATE learning_missions SET version=2");assert.notEqual((await read()).status,200);
   x.dbNative.exec("UPDATE learning_missions SET version=1; UPDATE student_mission_assignments SET status='CANCELLED'");
-  assert.equal((await read()).status,403);assert.equal(gets,1);assert.equal(x.stats().providerCalls,0);
+  assert.equal((await read()).status,403);assert.equal(gets,2);assert.equal(x.stats().providerCalls,0);
  }finally{x.dbNative.close()}
 });

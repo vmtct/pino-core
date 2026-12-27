@@ -45,9 +45,18 @@ function checks(deps:Shared,c:InternalContext,singlePass=false){
   // readNativeLesson constructs new checks before and after loading the document.
   let occurrence:Promise<void>|undefined;
   const requireOccurrence=()=>singlePass?(occurrence??=resolveOccurrence()):resolveOccurrence();
+  // Published reads have independent lesson and occurrence checks. Each
+  // pass owns its promises; never share them across a document read.
+  let permission:Promise<void>|undefined;
+  const checkLesson=()=>deps.authorizeLessonRead(p,s,missionId);
+  const requireLesson=()=>singlePass?(permission??=checkLesson()):checkLesson();
   return {
-   authorizeOccurrence:async()=>{await requireOccurrence();return true;},
-   authorizeLessonRead:async()=>{await deps.authorizeLessonRead(p,s,missionId);return true;},
+   authorizeOccurrence:async()=>{
+    if(singlePass)await Promise.all([requireOccurrence(),requireLesson()]);
+    else await requireOccurrence();
+    return true;
+   },
+   authorizeLessonRead:async()=>{await requireLesson();return true;},
    getAssignment:async(_p:Principal,centerId:string,assignmentId:string)=>{
     const native=new StudentMissionAssignmentService(deps.db,{authorize:async(permission,actor,center)=>{
      if(permission!=='READ'||actor!==p.userId||center!==s.centerId||center!==centerId)deny();
