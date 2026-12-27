@@ -290,14 +290,19 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     const selectedCenterId=id<"center">(request.resource.centerId);
     if(body.centerId!==undefined&&id<"center">(body.centerId)!==selectedCenterId)
       invalid("Selected Center does not match requested directory");
-    if(Object.keys(body).some(key=>!["centerId","query","lifecycle","pathProgramId","limit","beforeCreatedAt","beforeSubscriptionId"].includes(key)))
+    if(Object.keys(body).some(key=>!["centerId","query","lifecycle","pathProgramId","limit","beforeCreatedAt","beforeSubscriptionId","includeSchedule"].includes(key)))
       invalid("Unsupported Subscription Center directory filter");
     if(!(await access.hasFounderCenterAuthority(principal,selectedCenterId)))
       await authorize(access,principal,"membership.subscription.view",{centerId:selectedCenterId});
     const lifecycle=body.lifecycle===undefined?"":string(body.lifecycle);
     if(lifecycle!==""&&!["DRAFT","ACTIVE","COMPLETED","SUPERSEDED","CANCELLED"].includes(lifecycle))
       invalid("Subscription lifecycle filter is invalid");
-    const page=await (await contractualLifecycleReads()).subscriptionsDirectory({
+    if(body.includeSchedule!==undefined){
+      if(context.environment!=="staging"||body.includeSchedule!==true)invalid("Invalid schedule projection");
+      await learnerReadCenterIds(access,principal,selectedCenterId);
+    }
+    const reads=await contractualLifecycleReads();
+    const page=await reads.subscriptionsDirectory({
       owningCenterId:selectedCenterId,
       ...(typeof body.query==="string"?{query:body.query}:{}),
       ...(lifecycle?{lifecycle}:{}),
@@ -306,7 +311,8 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
       ...(body.beforeCreatedAt===undefined?{}:{beforeCreatedAt:string(body.beforeCreatedAt)}),
       ...(body.beforeSubscriptionId===undefined?{}:{beforeSubscriptionId:id<"subscription">(body.beforeSubscriptionId)}),
     });
-    return ok({...page,items:page.items.map(item=>({...item,centerId:selectedCenterId}))});
+    const schedule=body.includeSchedule===true?await reads.scheduleForPage(selectedCenterId,page.items):undefined;
+    return ok({...page,...(schedule?{schedule}:{}),items:page.items.map(item=>({...item,centerId:selectedCenterId}))});
   }
   if(method==="GET"&&path==="subscriptions"){
     // PAP-1451: a Center-only BO Manager must be checked against the requested
