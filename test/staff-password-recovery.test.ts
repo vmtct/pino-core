@@ -182,3 +182,24 @@ it("Staging accepts a matching Staff reset link only once", async () => {
   await expect(recovery.reset(ctx(), delivery!.token, "another-reset-password"))
     .rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
 });
+
+it("M6.3 recovers a migrated Staff identity once without importing its prior credential", async () => {
+  const target = await seedPasswordUser("migration-reset@pino.invalid", crypto.randomUUID());
+  await db.prepare("UPDATE access_staff_password_credentials SET password_change_required=1 WHERE user_id=?")
+    .bind(target.userId).run();
+  const ctx = () => createRequestContext("staging");
+  const recovery = new StaffPasswordRecoveryService(db, pepper, targetGuard, () => new Date(now));
+  const service = new StaffPasswordService(db, pepper, () => new Date(now));
+  const loginIdentifier = target.email;
+  await expect(service.login(ctx(), { loginIdentifier, password: "prior-staging-password" }))
+    .rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
+  const { delivery } = await recovery.request(ctx(), loginIdentifier);
+  expect(delivery).toMatchObject({ email: loginIdentifier, stagingAccessVerified: true });
+  const password = "migrated-reset-password";
+  await expect(recovery.reset(ctx(), delivery!.token, password))
+    .resolves.toMatchObject({ userId: target.userId });
+  await expect(recovery.reset(ctx(), delivery!.token, "replay-reset-password"))
+    .rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
+  await expect(service.login(ctx(), { loginIdentifier, password }))
+    .resolves.toMatchObject({ principal: { userId: target.userId }, passwordChangeRequired: false });
+});
