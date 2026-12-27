@@ -95,3 +95,12 @@ for a retry. A missing, unreadable or mismatched result requires independent
 provider reconciliation. Only a NON_SERVING result linked to the exact attempt
 hash completes the pair. Both entries must be retained. Neither permits release.
 Offline tests simulate R2, with no hosted binding or live authority.
+
+Use workerMutex with a shared absolute directory on the designated upload host
+as acquireWorker. Hold only the named Worker through reserve, upload, exact
+version verification and receipt. Never take a main or CD lock for rehearsal.
+An interrupted owner's lock requires reconciliation before manual release.
+The R2 journal remains the cross-host single-use guard. Compare serving state
+with servingBaseline at every observation, including the final transport check.
+Only latest may move. Verify the returned version by ID and operation even
+when another build becomes latest. Never derive inherited bindings from latest.
