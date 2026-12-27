@@ -24,7 +24,7 @@ export interface SalaryDayInput {
 export interface SalaryDay {
   calculationVersion:typeof DAILY_SALARY_VERSION;
   staffMemberId:string; centerId:string; workDate:string; status:DailySalaryStatus;
-  paidMinutes:number|null; amountMinor:number|null;
+  eligibleMinutes?:number|null; paidMinutes:number|null; amountMinor:number|null;
   hourlyRateMinor:number|null; rateEntryId:string|null; rateVersion:number|null;
   assignmentIds:string[]; sessionIds:string[]; correctionIds:string[];
   coverageSourceIds:string[];
@@ -45,7 +45,7 @@ export function calculateDailySalary(input:SalaryDayInput):SalaryDay {
     coverageSourceIds:[...new Set(assignments.flatMap(x=>x.windows.flatMap(w=>w.sourceIds)))].sort(),
   };
   const unresolved=(status:DailySalaryStatus):SalaryDay=>({
-    ...base,status,paidMinutes:null,amountMinor:null,payableIntervals:[],
+    ...base,status,eligibleMinutes:null,paidMinutes:null,amountMinor:null,payableIntervals:[],
   });
   // Vietnam has no current daylight-saving transition; any other zone requires an explicit adapter.
   if(!["Asia/Ho_Chi_Minh","Asia/Saigon"].includes(input.timeZone))
@@ -86,18 +86,19 @@ export function calculateDailySalary(input:SalaryDayInput):SalaryDay {
       if(end>start)payable.push({start,end});
     }
   }
-  if(!rate)return unresolved("RATE_MISSING");
+  const union=merge(payable);
+  const eligibleMinutes=union.reduce((n,x)=>n+(x.end-x.start)/60_000,0);
+  if(!Number.isSafeInteger(eligibleMinutes)||eligibleMinutes<0)return unresolved("RECONCILIATION_REQUIRED");
+  if(!rate)return {...unresolved("RATE_MISSING"),eligibleMinutes};
   if(!isDate(rate.effectiveFrom)||rate.effectiveFrom>input.workDate||
     !Number.isSafeInteger(rate.version)||rate.version<1||
     !Number.isSafeInteger(rate.amountMinor)||rate.amountMinor<=0||rate.amountMinor>MAX_HOURLY_VND)
     return unresolved("RECONCILIATION_REQUIRED");
-  const union=merge(payable);
-  const paidMinutes=union.reduce((n,x)=>n+(x.end-x.start)/60_000,0);
-  if(!Number.isSafeInteger(paidMinutes)||paidMinutes<0)return unresolved("RECONCILIATION_REQUIRED");
+  const paidMinutes=eligibleMinutes;
   // VND minor = 1 VND. Combine all day minutes then round half-up once (never per shift).
   const amount=(BigInt(paidMinutes)*BigInt(rate.amountMinor)+30n)/60n;
   if(amount>BigInt(Number.MAX_SAFE_INTEGER))return unresolved("RECONCILIATION_REQUIRED");
-  return {...base,status:"READY",paidMinutes,amountMinor:Number(amount),
+  return {...base,status:"READY",eligibleMinutes,paidMinutes,amountMinor:Number(amount),
     payableIntervals:union.map(x=>({startsAt:new Date(x.start).toISOString(),endsAt:new Date(x.end).toISOString()}))};
 }
 function merge(rows:readonly Interval[]):Interval[]{
