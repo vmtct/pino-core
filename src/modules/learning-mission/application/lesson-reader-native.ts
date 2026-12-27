@@ -33,14 +33,18 @@ function validate(r:NativeRequest):InternalContext{
 }
 /** Each authorization pass uses the actual occurrence authority, canonical Core Assignment service and fresh Staff proof. */
 type Shared=Pick<NativeLessonDependencies,'db'|'access'|'projector'|'getProof'|'authorizeLessonRead'>;
-function checks(deps:Shared,c:InternalContext){
+function checks(deps:Shared,c:InternalContext,singlePass=false){
   const {ctx,principal:p,scope:s,missionId}=c.native;
-  const requireOccurrence=async()=>{
+  const resolveOccurrence=async()=>{
    if(!p.staffMemberId)deny();
    const proof=await deps.getProof(p.staffMemberId);
    const authority=new TosMissionAssignmentAuthority(deps.db,deps.access,p,proof,deps.projector);
    await authority.authorize(ctx,s,{operation:'READ'});
   };
+  // One proof for the same principal and scope within this single authorization pass.
+  // readNativeLesson constructs new checks before and after loading the document.
+  let occurrence:Promise<void>|undefined;
+  const requireOccurrence=()=>singlePass?(occurrence??=resolveOccurrence()):resolveOccurrence();
   return {
    authorizeOccurrence:async()=>{await requireOccurrence();return true;},
    authorizeLessonRead:async()=>{await deps.authorizeLessonRead(p,s,missionId);return true;},
@@ -59,11 +63,14 @@ export function createPublishedLessonReader(deps:Shared,bucket:Pick<R2Bucket,'ge
    if(r.ctx.environment!=='staging'||r.missionId!==pin.missionId)deny();
    const c=validate(r);
    const document=await readNativeLesson(bucket,async()=>{
-    const a=await verifyLessonAssignment(c,checks(deps,c));
-    const row=await deps.db.prepare("SELECT name FROM learning_missions WHERE id=? AND code=? AND version=? AND status='ACTIVE'")
-     .bind(pin.missionId,pin.code,pin.version).first<{name:string}>();
+    const [a,row,registry]=await Promise.all([
+     verifyLessonAssignment(c,checks(deps,c,true)),
+     deps.db.prepare("SELECT name FROM learning_missions WHERE id=? AND code=? AND version=? AND status='ACTIVE'")
+     .bind(pin.missionId,pin.code,pin.version).first<{name:string}>(),
+     lessonRegistry(bucket),
+    ]);
     if(!row)return null;
-    const current=(await lessonRegistry(bucket)).entries.get(pin.missionId);
+    const current=registry.entries.get(pin.missionId);
     if(!current||current.sha256!==pin.sha256||current.revision!==pin.revision)return null;
     return {...pin,title:row.name,assignmentId:r.assignmentId,assignmentVersion:a.version,admitted:true};
    });
