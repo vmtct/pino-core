@@ -34,8 +34,8 @@ test('pinned workflow census exactly regenerates all source files',()=>{
  const files=readdirSync(dir,{withFileTypes:true}).filter(x=>x.isFile()).map(x=>({name:x.name,bytes:read('.github/workflows/'+x.name)}));
  // Preserve the historical baseline; pin later credential workflows and the exact Staging-only identity writers for gifts and class closing.
  // PAP-3048: retain the offline workflow's actual classifier and pin its exact bytes.
- const addedNames=new Set(['candidate-check.yml','core-cdv2-m4-bootstrap.yml','core-cdv2-m4c-rehearsal.yml','core-cdv2-m4c-user-auth-check.yml','core-cdv2-m4c-policy-review.yml','core-cdv2-m4c-scoped-qualification.yml','pap2768-gift-staging-identity.yml','pap3015-closing-staging-identities.yml']);
- assert.equal(files.length,179);
+ const addedNames=new Set(['candidate-check.yml','core-cdv2-m4-bootstrap.yml','core-cdv2-m4c-rehearsal.yml','core-cdv2-m4c-user-auth-check.yml','core-cdv2-m4c-policy-review.yml','core-cdv2-m4c-scoped-qualification.yml','pap2472-post-publish-staging-identity.yml','pap2768-gift-staging-identity.yml','pap3015-closing-staging-identities.yml']);
+ assert.equal(files.length,180);
  const added=files.filter(f=>addedNames.has(f.name));
  const inv=buildWorkflowInventory('d19408beaf13deaa66b873160b38f27dbabd7eb2',files.filter(f=>!addedNames.has(f.name)));
  assert.equal(inv.rows.length,171);
@@ -59,6 +59,7 @@ test('pinned workflow census exactly regenerates all source files',()=>{
   {name:'core-cdv2-m4c-rehearsal.yml',sha256:'66aa1239acc94e94fcb08bfcfe466ad8ef4db101ea36eb1ce7fe2b7fd0a908d9',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'core-cdv2-m4c-scoped-qualification.yml',sha256:'128bae1c9a967cb21be7a32042a559ef0d626abd5a355de607c3fe2169e5806d',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'core-cdv2-m4c-user-auth-check.yml',sha256:'1554e851ce914db9c2bb16e1cb2e27232f88a46885f3b60256437a01db13efb2',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
+  {name:'pap2472-post-publish-staging-identity.yml',sha256:'cc1fdbe067b2dc7b342fced1ef4028e266ba1bab6cd6aa1ab67b20efb2ffda4e',tags:[],reviewClass:'STAGING_CI_REVIEW'},
   {name:'pap2768-gift-staging-identity.yml',sha256:'9ec34cbb38b8d6e41b51bb0a4dd48c7388d85a3e4d6f0a014327510d29548907',tags:['EFFECT'],reviewClass:'STAGING_CI_REVIEW'},
   {name:'pap3015-closing-staging-identities.yml',sha256:'f5f2768c671c0d951de840744a7116012f3d56dac79988a59d0d29b6a4e0f4ef',tags:['EFFECT'],reviewClass:'STAGING_CI_REVIEW'},
  ]);
