@@ -20,6 +20,13 @@ export function inspect(root, pin, now=Date.now()) {
   for(const lane of ['release','rollback']) {
     for(const [role,item] of Object.entries(m[lane])) {
       const key=lane+'-'+role
+      if(lane==='rollback'&&role==='founder'&&item.mode==='remain-unbound'){
+        const r=receipt(key)
+        assert.deepEqual(r,{set,role,lane,mode:item.mode,observed:m.observed.founder,
+          restored:true,expiresAt:r.expiresAt})
+        assert(Number.isSafeInteger(r.expiresAt)&&r.expiresAt>now)
+        continue
+      }
       verified(key+'.tar',item.digest)
       const r=receipt(key)
       assert.equal(r.role,role)
