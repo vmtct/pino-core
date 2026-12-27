@@ -82,7 +82,7 @@ export class SessionFreeClassroomTodayService {
     private readonly resolver: OccurrenceResolver = new OccurrenceResolver(db),
   ) {}
 
-  async projectDay(input: ClassroomTodayInput): Promise<ClassroomTodayProjection> {
+  async projectDay(input: ClassroomTodayInput, onlyClass?: RunningClassId): Promise<ClassroomTodayProjection> {
     const localDate = canonicalLocalDate(input.localDate);
     const asOfEffectiveInstant = canonicalInstant(input.asOfEffectiveInstant);
     const center = await this.db.prepare(
@@ -103,8 +103,9 @@ export class SessionFreeClassroomTodayService {
       "JOIN learning_spaces space ON space.id=rc.learning_space_id",
       "WHERE rc.center_id=? AND rc.status='ACTIVE' AND space.status='ACTIVE'",
       "AND rc.weekday_iso=?",
+      ...(onlyClass === undefined ? [] : ["AND rc.id=?"]),
       "ORDER BY rc.window_starts_local, rc.window_ends_local, rc.id",
-    ].join("\n")).bind(input.centerId, isoWeekday(localDate)).all<ClassRow>()).results;
+    ].join("\n")).bind(input.centerId, isoWeekday(localDate), ...(onlyClass === undefined ? [] : [onlyClass])).all<ClassRow>()).results;
 
     const occurrences: ScheduledClassroomOccurrence[] = [];
     const suppressed: SuppressedClassroomOccurrence[] = [];

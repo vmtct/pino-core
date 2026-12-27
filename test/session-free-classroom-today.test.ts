@@ -83,6 +83,16 @@ async function subscribeAndEnroll(
 }
 
 describe("PAP-797 Session-free Classroom Today read foundation", () => {
+  it("PAP-2917 Mission Pathway restricts a read to the selected recurring class",async()=>{
+    const f=await fixture("mission");
+    const input={centerId:f.centerId,localDate:day,asOfEffectiveInstant:asOf()};
+    const full=await svc.projectDay(input);
+    expect(full.occurrences).toHaveLength(1);
+    expect(await svc.projectDay(input,f.classId)).toEqual(full);
+    const absent=await svc.projectDay(input,createCanonicalId<"running_class">());
+    expect(absent.occurrences).toHaveLength(0);
+  });
+
   it("projects a recurring class and its local/UTC time with zero Sessions", async () => {
     const f = await fixture("pap797-day");
     const before = await db.prepare("SELECT COUNT(*) AS n FROM sessions").first<{ n: number }>();
