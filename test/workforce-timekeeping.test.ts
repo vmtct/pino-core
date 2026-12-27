@@ -248,6 +248,24 @@ describe("Workforce timekeeping", () => {
     await expect(scoped.getCurrentSelfSession(principal, centerId)).resolves.toBeNull();
   });
 
+  it("scopes staff review requests without changing clock facts",async()=>{
+    const own=await service.checkInSelf(context(),principal,centerId,await activeAssignment());
+    const submit=()=>service.selfTimeReview(principal,centerId,own.id,"Review entry");
+    await expect(submit()).rejects.toMatchObject({httpStatus:409});
+    now=new Date(now.valueOf()+60000);
+    const closed=await service.checkOutSelf(context(),principal);
+    const first=await submit();
+    expect(first).toHaveLength(1);
+    expect(await submit()).toEqual(first);
+    expect(await service.selfTimeReview(principal,centerId,own.id)).toEqual(first);
+    await expect(service.selfTimeReview(principal,otherCenterId,own.id)).rejects.toMatchObject({httpStatus:403});
+    await expect(service.selfTimeReview({...principal,staffMemberId:otherStaffId},centerId,own.id)).rejects.toMatchObject({httpStatus:403});
+    granted.delete("staff.timekeeping.record_self");
+    await expect(submit()).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
+    const history=await service.listSelfSessions(principal,{centerId,startDate:closed.workDate,endDate:closed.workDate});
+    expect(history.find(row=>row.id===own.id)?.checkOutAt).toEqual(closed.checkOutAt);
+  });
+
   it("protects own current/history reads with view_self and Center/date scoping", async () => {
     const own = await service.checkInSelf(context(), principal, centerId, await activeAssignment());
     const history = await service.listSelfSessions(principal, { centerId, startDate: "2026-08-22", endDate: "2026-08-22" });

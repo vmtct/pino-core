@@ -238,6 +238,11 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
     const phase=requirePhotoFields(input,["sessionId"]);
     return {data:await new WorkforcePhotoSoftGateService(env.DB,env.STAFF_DOCUMENTS,access,undefined,phase).evidenceStateSelf(principal,parseCanonicalId<"timekeeping_session">(stringField(input.sessionId)))};
   }
+  if(path==="timekeeping/review-requests" && env.APP_ENV==="staging" && principal.externalProvider!=="support" && (method==="GET"||method==="POST")){
+    if(Object.keys(input).some(k=>k!=="centerId"&&k!=="sessionId"&&!(method==="POST"&&k==="reason")))invalid("Unexpected review field");
+    return {data:await timekeeping.selfTimeReview(principal,parseCanonicalId<"center">(stringField(input.centerId)),
+      parseCanonicalId<"timekeeping_session">(stringField(input.sessionId)),method==="POST"?stringField(input.reason):undefined)};
+  }
   if (path === "timekeeping/current" && method === "GET") return { data: await timekeeping.getCurrentSelfSession(principal, input.centerId === undefined ? undefined : parseCanonicalId<"center">(stringField(input.centerId))) };
   if (path === "timekeeping/history" && method === "GET") return { data: await timekeeping.listSelfSessions(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), startDate: stringField(input.startDate), endDate: stringField(input.endDate) }) };
   if (path === "timekeeping/check-in" && method === "POST") {
