@@ -58,6 +58,13 @@ describe("WFM-TIME-BO F0 manager read plane", () => {
     scoped = { userId, staffMemberId: null, externalProvider: "local_password", externalSubject: `local-password:${userId}`, email: "timekeeping-center-manager@pino.invalid" };
   });
 
+  it("limits the full attendance history to Founder",async()=>{
+    const request={method:"GET" as const,path:`workforce/timekeeping?centerId=${centerId}&workDate=2026-09-06&history=founder`};
+    expect((await executeBoAccessAsPrincipal(env,request,scoped)).status).toBe(403);
+    const result=await executeBoAccessAsPrincipal(env,request,founder);
+    expect(result.body).toMatchObject({data:{history:{checkIn:[],checkOut:[],corrections:[]}}});
+  });
+
   it("returns exact OPEN/CLOSED attendance with bounded assignment summary and CLOSED duration", async () => {
     const response = await executeBoAccessAsPrincipal(env, {
       method: "GET",

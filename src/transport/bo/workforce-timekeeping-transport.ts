@@ -73,6 +73,29 @@ export async function dispatchWorkforceTimekeepingTransport(
       ...optionalStringField(body, parsed.query, "cursor"),
     };
     const page = await new WorkforceTimekeepingManagerReadService(env.DB, access).list(principal, input);
+    if (parsed.query.get("history") === "founder") {
+      await access.authorizeFounderHo(principal);
+      const start = input.workDate ?? input.startDate;
+      const end = input.workDate ?? input.endDate;
+      if (start && end && !input.cursor && !input.offset && !input.staffMemberId && !input.status) {
+        const entries = await env.DB.batch([
+          env.DB.prepare(`SELECT id,staff_member_id,work_date,reason,status,requested_at,requested_by_user_id,
+            approved_at,approved_by_user_id,declined_at,declined_by_user_id,decline_reason,generated_assignment_id,updated_at
+            FROM workforce_unscheduled_checkin_requests WHERE center_id=? AND work_date BETWEEN ? AND ?
+            ORDER BY requested_at,id`).bind(centerId,start,end),
+          env.DB.prepare(`SELECT e.id,e.timekeeping_session_id,e.staff_member_id,s.work_date,e.reason,e.status,
+            e.requested_at,e.requested_by_user_id,e.approved_at,e.approved_by_user_id
+            FROM workforce_staff_duty_checkout_exceptions e JOIN workforce_timekeeping_sessions s
+            ON s.id=e.timekeeping_session_id AND s.center_id=e.center_id AND s.staff_member_id=e.staff_member_id
+            WHERE s.center_id=? AND s.work_date BETWEEN ? AND ? ORDER BY e.requested_at,e.id`).bind(centerId,start,end),
+          env.DB.prepare(`SELECT c.id,c.timekeeping_session_id,s.staff_member_id,s.work_date,c.correction_type,c.reason,
+            c.corrected_check_in_at,c.corrected_check_out_at,c.created_by_user_id,c.created_at,c.supersedes_correction_id
+            FROM workforce_timekeeping_corrections c JOIN workforce_timekeeping_sessions s ON s.id=c.timekeeping_session_id
+            WHERE s.center_id=? AND s.work_date BETWEEN ? AND ? ORDER BY c.created_at,c.id`).bind(centerId,start,end),
+        ]);
+        return {status:200,body:{data:{...page,history:{checkIn:entries[0]!.results,checkOut:entries[1]!.results,corrections:entries[2]!.results}}}};
+      }
+    }
     return { status: 200, body: { data: page } };
   }
   const missedMatch = /^workforce\/timekeeping\/([0-9a-f-]{36})\/resolve-missed-checkout$/.exec(parsed.path);

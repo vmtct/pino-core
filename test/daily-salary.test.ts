@@ -77,7 +77,7 @@ describe("PAP-800 daily salary rounding and source safety",()=>{
   it("never turns missing attendance, assignment or rate into a settled zero",()=>{
     expect(calc({sessions:[]})).toMatchObject({status:"NO_ATTENDANCE",amountMinor:null});
     expect(calc({assignments:[]})).toMatchObject({status:"NO_ASSIGNMENT",amountMinor:null});
-    expect(calc({hourlyRate:null})).toMatchObject({status:"RATE_MISSING",amountMinor:null});
+    expect(calc({hourlyRate:null})).toMatchObject({status:"RATE_MISSING",eligibleMinutes:180,paidMinutes:null,amountMinor:null});
   });
   it("forces reconciliation for cancelled assignment, orphan attendance or bad zone",()=>{
     expect(calc({assignments:[{...assignment(),status:"CANCELLED"}]}).status).toBe("RECONCILIATION_REQUIRED");
