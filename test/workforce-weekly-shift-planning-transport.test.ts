@@ -216,6 +216,20 @@ describe("private Workforce weekly planning transport", () => {
     expect(Number(failed?.count??0)).toBe(0);
   }, 15_000);
 
+  it("scopes Staging weekly summaries and rejects incomplete or duplicated groups", async () => {
+    const staging = {...env, APP_ENV:"staging" as const, DB:db};
+    const read = (termWeekIds:string[], center = centerId) => executeWorkforcePlanningAsPrincipal(staging,
+      {method:"GET",path:"weekly",body:{centerId:center,termWeekIds}}, scopedPrincipal);
+    const result = await read([termWeekId]);
+    expect(result.body).toMatchObject({data:[{centerId,termWeekId,availability:[{staffMemberId:availableStaffId}]}]});
+    expect(JSON.stringify(result.body)).not.toMatch(/availabilityHistory|dutyPlanning|effectiveWork/);
+    expect((await read([termWeekId,termWeekId])).status).toBe(400);
+    expect((await read([termWeekId],createCanonicalId<"center">())).status).toBe(403);
+    const partial = await read([termWeekId, createCanonicalId<"term-week">()]);
+    expect(partial.status).not.toBe(200);
+    expect(partial.body).not.toHaveProperty("data");
+  });
+
   it("returns the bounded weekly projection and excludes DRAFT availability/PII", async () => {
     const response = await executeWorkforcePlanningAsPrincipal(env, {
       method: "GET",

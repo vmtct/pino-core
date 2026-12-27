@@ -76,6 +76,43 @@ export class WorkforceStaffDutyService {
     return {staffMemberId,centerId:input.centerId,workDate:input.workDate,phase:action,timekeepingSession,briefing,acknowledgement,gate,duties:gate.obligations,spaceDuties,checkoutException};
   }
 
+  async leaderHandoff(principal:AccessPrincipal,input:{centerId:CenterId;workDate:string;sessionId:string},note?:string){
+    const staff=requireStaff(principal);
+    await this.authorizeSelf(principal,staff,input.centerId,"staff.timekeeping.view_self");
+    const session=await this.findOpenSession(staff);
+    if(!session||session.id!==input.sessionId||session.workDate!==input.workDate||session.centerId!==input.centerId)
+      conflict("Shift changed");
+    const scope=`FROM workforce_timekeeping_sessions s
+      JOIN workforce_staff_members m ON m.id=s.staff_member_id AND m.status='active'
+      JOIN workforce_shift_assignments a ON a.id=s.assignment_id AND a.status='ACTIVE' AND a.staff_member_id=m.id
+        AND a.center_id=s.center_id AND a.work_date=s.work_date
+      JOIN workforce_shift_leader_responsibilities l ON l.shift_assignment_id=a.id AND l.status='ACTIVE'
+        AND l.center_id=a.center_id AND l.work_date=a.work_date
+      WHERE s.id=? AND s.staff_member_id=? AND s.center_id=? AND s.work_date=? AND s.status='OPEN'`;
+    const args=[session.id,staff,input.centerId,input.workDate];
+    const leader=await this.db.prepare("SELECT l.id "+scope).bind(...args).first<{id:string}>();
+    if(!leader){
+      if(note!==undefined)forbidden("Active shift leader required");
+      return {eligible:false,ready:false,receipt:null};
+    }
+    const at=this.clock().toISOString();
+    const gate=await this.gate.evaluate({staffMemberId:staff,centerId:input.centerId,workDate:input.workDate,
+      timekeepingSessionId:session.id,action:"CHECK_OUT",mode:"ENFORCED",now:at});
+    const ready=gate.allowed&&!gate.blockers.length&&!gate.unavailableSources.length;
+    if(note!==undefined){
+      await this.authorizeSelf(principal,staff,input.centerId,"staff.timekeeping.record_self");
+      if(note.trim().length<3||note.length>500)invalid("Handoff note must contain 3 to 500 characters");
+      if(!ready)conflict("Unresolved checkout duties");
+      await this.db.prepare(`INSERT INTO workforce_shift_leader_handoffs(session_id,responsibility_id,recorded_by,note,recorded_at)
+        SELECT s.id,l.id,?,?,? ${scope} AND l.id=? ON CONFLICT(session_id) DO NOTHING`)
+        .bind(principal.userId,note.trim(),at,...args,leader.id).run();
+    }
+    const receipt=await this.db.prepare("SELECT session_id AS sessionId,note,recorded_at AS recordedAt FROM workforce_shift_leader_handoffs WHERE session_id=? AND responsibility_id=? AND recorded_by=?")
+      .bind(session.id,leader.id,principal.userId).first<{sessionId:string;note:string;recordedAt:string}>();
+    if(note!==undefined&&receipt?.note!==note.trim())conflict("Refresh handoff");
+    return {eligible:true,ready,receipt};
+  }
+
   async acknowledgeSelf(context:RequestContext,principal:AccessPrincipal,input:{centerId:CenterId;workDate:string;briefingRef:string;briefingRevision:string}) {
     const staffMemberId=requireStaff(principal);
     await this.authorizeSelf(principal,staffMemberId,input.centerId,"staff.timekeeping.record_self");

@@ -155,6 +155,29 @@ export class WorkforceTimekeepingService {
     return current;
   }
 
+  async selfTimeReview(principal:AccessPrincipal,centerId:CenterId,sessionId:TimekeepingSessionId,reason?:string){
+    const staffId=requireStaff(principal);
+    await this.requireSelf(principal,staffId,centerId,"staff.timekeeping.view_self");
+    const session=await this.db.prepare("SELECT status FROM workforce_timekeeping_sessions WHERE id=? AND center_id=? AND staff_member_id=?")
+      .bind(sessionId,centerId,staffId).first<{status:string}>();
+    if(!session)forbidden("Session outside staff scope");
+    if(reason!==undefined){
+      await this.requireSelf(principal,staffId,centerId,"staff.timekeeping.record_self");
+      if(session.status!=="CLOSED")conflict("Select a closed session");
+      const text=reason.trim();
+      if(text.length<3||text.length>500)invalid("Review requires 3 to 500 characters");
+      await this.db.prepare(`INSERT INTO workforce_time_review_requests(id,session_id,requested_by,reason,created_at)
+        SELECT ?,id,?,?,? FROM workforce_timekeeping_sessions WHERE id=? AND center_id=? AND staff_member_id=? AND status='CLOSED'
+        ON CONFLICT(session_id,requested_by,reason) DO NOTHING`)
+        .bind(createCanonicalId<"workforce_mutation">(),principal.userId,text,this.clock().toISOString(),sessionId,centerId,staffId).run();
+    }
+    const rows=await this.db.prepare(`SELECT r.id,r.reason,r.created_at AS createdAt FROM workforce_time_review_requests r
+      JOIN workforce_timekeeping_sessions s ON s.id=r.session_id
+      WHERE s.id=? AND s.center_id=? AND s.staff_member_id=? AND r.requested_by=?
+      ORDER BY r.created_at DESC,r.id DESC LIMIT 20`).bind(sessionId,centerId,staffId,principal.userId).all<{id:string;reason:string;createdAt:string}>();
+    return rows.results;
+  }
+
   async listSelfSessions(principal: AccessPrincipal, input: { centerId: CenterId; startDate: string; endDate: string }): Promise<SelfTimekeepingHistoryRow[]> {
     const staffId = requireStaff(principal);
     await this.requireSelf(principal, staffId, input.centerId, "staff.timekeeping.view_self");

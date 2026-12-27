@@ -237,6 +237,19 @@ async function executePlanningWithPrincipal(
 
     if (path === "weekly" && method === "GET") {
       const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+      if (input.termWeekIds !== undefined) {
+        const ids = input.termWeekIds;
+        if (env.APP_ENV !== "staging" || input.termWeekId !== undefined || !Array.isArray(ids) ||
+            ids.length < 1 || ids.length > 3 || new Set(ids).size !== ids.length) invalid("Invalid weekly list");
+        const weeks = ids.map(value => parseCanonicalId<"term-week">(stringField(value)));
+        const data = await Promise.all(weeks.map(async termWeekId => {
+          // Each week independently checks BO, plan.view and global/Center ownership.
+          const { staff, templates, availability, assignments, windows } =
+            await shifts.getWeeklyPlanningProjection(principal, { centerId, termWeekId });
+          return { centerId, termWeekId, staff, templates, availability, assignments, windows };
+        }));
+        return { status: 200, body: { data }, requestId: context.requestId };
+      }
       const base = await shifts.getWeeklyPlanningProjection(principal, {
         centerId,
         termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)),

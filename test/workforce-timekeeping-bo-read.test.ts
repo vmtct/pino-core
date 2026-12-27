@@ -81,6 +81,20 @@ describe("WFM-TIME-BO F0 manager read plane", () => {
     expect(JSON.stringify(page)).not.toContain("ip");
   });
 
+  it("shows only the latest Staff reason on its own session without changing payroll facts",async()=>{
+    for (const day of ["07","08"]) {
+      await db.prepare("INSERT INTO workforce_time_review_requests(id,session_id,requested_by,reason,created_at) VALUES(?,?,?,?,?)")
+        .bind(crypto.randomUUID(),closedId,founder.userId,"Staff reason "+day,"2026-09-"+day+"T00:00:00.000Z").run();
+    }
+    const response=await executeBoAccessAsPrincipal(env,{method:"GET",path:"workforce/timekeeping?centerId="+centerId+"&workDate=2026-09-06"},scoped);
+    const page=(response.body as {data:ManagerTimekeepingPage}).data;
+    expect(page.data).toHaveLength(2);
+    expect(page.data[0]!.latestReviewRequest).toBeUndefined();
+    expect(page.data[1]!.latestReviewRequest).toEqual({reason:"Staff reason 08",createdAt:"2026-09-08T00:00:00.000Z"});
+    expect(page.data[1]!.latestCorrection).toBeNull();
+    expect(page.data[1]!.durationSeconds).toBe(12600);
+  });
+
   it("returns only authorized active Centers for scoped Manager bootstrap", async () => {
     const scopedResponse = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping/centers" }, scoped);
     expect(scopedResponse.status).toBe(200);

@@ -21,6 +21,7 @@ export interface ManagerTimekeepingQuery {
 }
 
 export interface ManagerTimekeepingProjection {
+  latestReviewRequest?: { reason:string; createdAt:string };
   id: CanonicalId<"timekeeping_session">;
   staff: { id: CanonicalId<"staff_member">; displayLabel: string };
   centerId: CenterId;
@@ -65,6 +66,7 @@ export interface ManagerTimekeepingCenterOption {
 }
 
 interface Row {
+  review_json?: string | null;
   id: string;
   staff_member_id: string;
   staff_display_label: string;
@@ -117,7 +119,7 @@ export class WorkforceTimekeepingManagerReadService {
     return visible;
   }
 
-  async list(principal: AccessPrincipal, input: ManagerTimekeepingQuery): Promise<ManagerTimekeepingPage> {
+  async list(principal: AccessPrincipal, input: ManagerTimekeepingQuery, includeReview=false): Promise<ManagerTimekeepingPage> {
     const { startDate, endDate } = validateDates(input);
     const limit = input.limit ?? 50;
     const offset = input.offset ?? 0;
@@ -148,7 +150,8 @@ export class WorkforceTimekeepingManagerReadService {
       args.push(cursor.checkInAt, cursor.checkInAt, cursor.id);
     }
 
-    const sql = `SELECT s.id,s.staff_member_id,sm.display_label staff_display_label,s.center_id,s.assignment_id,s.work_date,s.status session_status,s.check_in_at,s.check_out_at,
+    const review = includeReview ? `(SELECT json_object('reason',r.reason,'createdAt',r.created_at) FROM workforce_time_review_requests r WHERE r.session_id=s.id ORDER BY r.created_at DESC,r.id DESC LIMIT 1) review_json,` : '';
+    const sql = `SELECT ${review} s.id,s.staff_member_id,sm.display_label staff_display_label,s.center_id,s.assignment_id,s.work_date,s.status session_status,s.check_in_at,s.check_out_at,
       a.id assignment_join_id,a.shift_template_id,a.work_date assignment_work_date,a.status assignment_status,a.replaces_assignment_id,a.cancelled_at,
       st.display_label shift_display_label,st.start_local_time,st.end_local_time,
       c.id correction_id,c.correction_type,c.reason correction_reason,c.corrected_check_in_at,c.corrected_check_out_at,
@@ -208,6 +211,7 @@ function mapRow(row: Row): ManagerTimekeepingProjection {
   const effectiveCheckOutAt = row.corrected_check_out_at ?? row.check_out_at;
   const effectiveDuration = durationValues(row.session_status, effectiveCheckInAt, effectiveCheckOutAt);
   return {
+    ...(row.review_json ? {latestReviewRequest: JSON.parse(row.review_json) as {reason:string;createdAt:string}} : {}),
     id: parseCanonicalId<"timekeeping_session">(row.id),
     staff: { id: parseCanonicalId<"staff_member">(row.staff_member_id), displayLabel: row.staff_display_label },
     centerId: parseCanonicalId<"center">(row.center_id),

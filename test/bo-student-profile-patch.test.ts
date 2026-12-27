@@ -137,6 +137,17 @@ describe("PAP-1404 explicit Center Student name-only PATCH",()=>{
     expect(await current(id)).toMatchObject({display_name:"Before Student",status:"ACTIVE",version:1});
     expect(await countAudit(id)).toBe(0);
   });
+  it("limits BO navigation hints to the selected Center and global audit scope",async()=>{
+    const actor=await boUser("pap3118-navigation",["team.bo.access","identity.mytime_guest.view","access.audit.view"],"CENTER",centerA);
+    const role=await access.createRole(createRequestContext("development"),founder,{
+      roleKey:"pap3118-other-"+actor.userId.slice(-8),displayName:"Other Center",permissionKeys:["team.bo.access"],
+    });
+    await access.assignRole(createRequestContext("development"),founder,{userId:actor.userId,roleId:role,scopeType:"CENTER",scopeId:centerB});
+    const hint=(centerId:CanonicalId<"center">)=>access.getEntitlementProjection(actor,{},null,undefined,{centerId});
+    expect((await hint(centerA)).boMenu).toEqual({centerId:centerA,guests:true,workshop:false,posts:false,audit:false});
+    expect((await hint(centerB)).boMenu).toEqual({centerId:centerB,guests:false,workshop:false,posts:false,audit:false});
+    expect((await access.getEntitlementProjection(actor,{})).boMenu).toBeUndefined();
+  });
   it("projects Student edit capability for the selected Center, never the union of grants",async()=>{
     const editor=await boUser("pap1404-capability",["team.bo.access"],"CENTER",centerA);
     const otherBoRole=await access.createRole(createRequestContext("development"),founder,{

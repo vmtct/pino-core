@@ -219,6 +219,14 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
           VALUES(?,?,?,'DRAFT','2026-11-10',1,?,?,?,1)`).bind(id,studentId,pathId,center,at,at))
     ]);
     const path="subscriptions/center-directory";
+    const staging = {...env, APP_ENV:"staging" as const, DB:db};
+    const scheduleRequest = {method:"GET" as const,path,resource:{centerId:centerA},body:{centerId:centerA,pathProgramId:pathId,includeSchedule:true}};
+    const result = await executeBoAccessAsPrincipal(staging,scheduleRequest,managerA.identity);
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({data:{schedule:[{studentId,subscriptionId:ownedA,enrollments:[]}]}});
+    const subscriptionOnly = await user("schedule-sub-only",["team.bo.access","membership.subscription.view"],"CENTER",centerA);
+    expect((await executeBoAccessAsPrincipal(staging,scheduleRequest,subscriptionOnly.identity)).status).toBe(403);
+    expect((await executeBoAccessAsPrincipal(staging,scheduleRequest,managerB.identity)).status).toBe(403);
     const response=await call(managerA,{method:"GET",path,resource:{centerId:centerA},body:{centerId:centerA,limit:100}});
     expect(response.status).toBe(200);
     const data=(response.body as {data?:{items?:Array<{id:string;centerId:string}>}}).data;
