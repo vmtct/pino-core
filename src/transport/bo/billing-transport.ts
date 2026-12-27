@@ -1,3 +1,4 @@
+import {importHistoricalBill} from "../../modules/billing/application/historical-bill-import";
 import {readSubscriptionUnitWriteMode} from "../../modules/membership/application/subscription-unit-runtime-mode";
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
@@ -29,6 +30,12 @@ export async function dispatchBillingTransport(
   if(!path.startsWith("billing/"))return null;
   await access.authorizeSurfaceEntry(principal,"BO");
   const body=objectBody(request.body),service=new BillingService(env.DB);
+  if(method==="POST"&&path==="billing/historical-bills"){
+    const replay=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+    const result=await importHistoricalBill(env.DB,context,access,principal,request.resource?.centerId,body,replay);
+    return result.replayed?ok(result):created(result);
+  }
+
   const subscriptionBills=/^billing\/subscription-bills\/center\/([0-9a-f-]{36})\/subscription\/([0-9a-f-]{36})$/.exec(path);
   if(method==="GET"&&subscriptionBills){
     const centerId=id<"center">(subscriptionBills[1]!),subscriptionId=id<"subscription">(subscriptionBills[2]!);
