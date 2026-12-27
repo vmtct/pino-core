@@ -278,3 +278,168 @@ void test("PAP-2400 actual atomic command, ordered pins, replay and deny boundar
 
  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
 });
+
+/** PAP-2472: local schema/atomicity proof, never a mounted command. */
+import {planBoDirectPublication} from "../src/modules/piner-post/application/bo-direct-publication-plan";
+void test("PAP-2472 direct publication uses one transaction and rolls back failed publication",()=>{
+ const x=setup(),db=x.db;db.exec(draft);laterMigrations(db);upgrade(db,numbered);
+ const f=withDiary(x),a=x.reserve(),asset=x.confirm(a);
+ const version=Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(x.post)!.version);
+ const scope={postId:x.post,personId:x.person,centerId:x.center,studentId:x.student,programKey:"AFTERSCHOOL" as const};
+ const facts={scope,status:"DRAFT" as const,version,caption:"QA caption"};
+ const order=[a,f.a],pins=[{attachmentId:a,attachmentVersion:2,mediaAssetId:asset},{attachmentId:f.a,attachmentVersion:2,mediaAssetId:f.asset}];
+ const plan=planBoDirectPublication(facts,version,order,pins);
+ assert.ok(plan);assert.equal(plan.submission.submittedVersion,version+1);assert.equal(plan.publication.publishedVersion,version+2);
+ assert.deepEqual(plan.publication.media,pins);
+ assert.ok(Object.isFrozen(plan.publication.media));
+ const current=()=>db.prepare("SELECT * FROM piner_post_current_publication WHERE post_id=?").get(x.post);
+ const counts=()=>["piner_post_submissions","piner_post_submission_media","piner_post_submission_diaries","piner_post_submission_diary_media","piner_post_editorial_events","piner_post_publication_media","audit_events"].map(t=>Number(db.prepare("SELECT count(*) n FROM "+t).get()!.n));
+ const before=counts(),original=x.snapshot();
+ function atomic(publishedOrder:string[]){
+  const submitEvent=createCanonicalId(),publishEvent=createCanonicalId(),v=plan!.submission.submittedVersion,pv=plan!.publication.publishedVersion;
+  db.exec("BEGIN IMMEDIATE");
+  try{
+   const update=db.prepare("UPDATE piner_post_drafts SET status='PENDING_APPROVAL',submission_order_json=?,version=version+1,last_audit_event_id=? WHERE id=? AND center_id=? AND subject_person_id=? AND student_id IS ? AND program_key=? AND status='DRAFT' AND version=?").run(JSON.stringify(order),submitEvent,x.post,x.center,x.person,x.student,scope.programKey,version);
+   assert.equal(update.changes,1);
+   const audit=db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json) VALUES(?,?,?,'user',?,?,'piner_post_draft',?,'succeeded','development',?)");
+   audit.run(submitEvent,at,createCanonicalId(),x.actor,"piner.post.submitted",x.post,JSON.stringify({centerId:x.center,personId:x.person,programKey:scope.programKey,fromVersion:version,toVersion:v,attachmentIds:order}));
+   assert.equal(current(),undefined);
+   audit.run(publishEvent,at,createCanonicalId(),x.actor,"piner.post.published",x.post,JSON.stringify({centerId:x.center,submittedVersion:v,fromVersion:v,toVersion:pv,attachmentIds:publishedOrder}));
+   db.prepare("INSERT INTO piner_post_editorial_events VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run(x.post,v,pv,"PUBLISH",x.center,x.actor,at,plan!.publication.caption,JSON.stringify(publishedOrder),publishEvent.replaceAll("-","").padEnd(64,"0"),sha,publishEvent);
+   db.exec("COMMIT");
+  }catch(e){db.exec("ROLLBACK");throw e;}
+ }
+ assert.equal(current(),undefined);
+ assert.throws(()=>atomic([createCanonicalId()]),/PINER_POST_EDITORIAL_EVENT_INVALID/);
+ assert.deepEqual(counts(),before);assert.deepEqual(x.snapshot(),original);assert.equal(current(),undefined);
+ atomic(order);
+ assert.equal(current()!.editorial_version,version+2);assert.equal(current()!.caption,facts.caption);
+ assert.deepEqual(db.prepare("SELECT attachment_id FROM piner_post_publication_media WHERE post_id=? ORDER BY position").all(x.post).map(r=>r.attachment_id),order);
+ assert.equal(db.prepare("SELECT actor_id FROM piner_post_editorial_events WHERE post_id=?").get(x.post)!.actor_id,x.actor);
+ assert.equal(db.prepare("SELECT submitted_by_user_id FROM piner_post_submissions WHERE post_id=?").get(x.post)!.submitted_by_user_id,x.actor);
+ assert.equal(db.prepare("SELECT position FROM piner_post_submission_diary_media WHERE post_id=?").get(x.post)!.position,2);
+ const committed=counts();assert.throws(()=>atomic(order));assert.deepEqual(counts(),committed);
+ assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
+});
+void test("PAP-2472 direct plan rejects incomplete, stale or mismatched facts and preserves MyTime scope",()=>{
+ const id=()=>createCanonicalId(),scope={postId:id(),personId:id(),centerId:id(),studentId:null,programKey:"MYTIME" as const};
+ const facts={scope,status:"DRAFT" as const,version:3,caption:"QA"};
+ const media=[{attachmentId:id(),attachmentVersion:2,mediaAssetId:id()}],order=media.map(m=>m.attachmentId);
+ assert.equal(planBoDirectPublication(facts,3,order,media)?.publication.scope.studentId,null);
+ assert.equal(planBoDirectPublication(facts,2,order,media),null);
+ assert.equal(planBoDirectPublication({...facts,status:"PENDING_APPROVAL"},3,order,media),null);
+ assert.equal(planBoDirectPublication({...facts,caption:" "},3,order,media),null);
+ assert.equal(planBoDirectPublication({...facts,scope:{...scope,studentId:id()}},3,order,media),null);
+ assert.equal(planBoDirectPublication({...facts,version:Number.MAX_SAFE_INTEGER-1},Number.MAX_SAFE_INTEGER-1,order,media),null);
+ assert.equal(planBoDirectPublication(facts,3,[],[]),null);
+ assert.equal(planBoDirectPublication(facts,3,[id()],media),null);
+ assert.equal(planBoDirectPublication(facts,3,[order[0]!,order[0]!],[media[0]!,media[0]!]),null);
+ assert.equal(planBoDirectPublication(facts,3,order,[{...media[0]!,attachmentVersion:1}]),null);
+});
+
+/** PAP-2472: actual migrated draft query + synthetic pinned storage port, no live storage. */
+import {DraftPublicationMediaProof} from "../src/modules/piner-post/application/bo-direct-publication-media-proof";
+void test("PAP-2472 draft proof checks exact complete READY order, scope, pins and reauthorization",async()=>{
+ const x=setup(),db=x.db;db.exec(draft);laterMigrations(db);upgrade(db,numbered);
+ try{
+  const a=x.reserve(),assetA=x.confirm(a),b=x.reserve(),assetB=x.confirm(b);
+  const version=Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(x.post)!.version);
+  const scope={postId:x.post,personId:x.person,centerId:x.center,studentId:x.student,programKey:"AFTERSCHOOL" as const};
+  const input={scope,expectedVersion:version,attachmentIds:[b,a]};
+  let queries=0,reads=0,auth=0,drift=false,denyAfter=false,denyBefore=false,failStorage=false;
+  const d1={prepare:(sql:string)=>({bind:(...args:unknown[])=>({all:()=>{
+   queries++;const rows=db.prepare(sql).all(...args as never[]);
+   return Promise.resolve({results:drift&&queries===2?rows.map(r=>({...r,storage_etag:"changed"})):rows});
+  }})})} as unknown as D1Database;
+  const storage={readPinned:async(id:string,image:{mimeType:string;byteSize:number;checksumSha256:string},pin:{etag:string;version:string})=>{
+   reads++;assert.ok(id===a||id===b);assert.deepEqual(image,{mimeType:"image/png",byteSize:10,checksumSha256:sha});
+   assert.deepEqual(pin,{etag:"etag",version:"ver"});
+   if(failStorage)throw Error("storage rejected");
+   await Promise.resolve();return new ArrayBuffer(10);
+  }};
+  const proof=new DraftPublicationMediaProof(d1,storage,"private-bucket");
+  const authorize=async()=>{auth++;await Promise.resolve();if(denyBefore||denyAfter&&auth===2)throw Error("denied");};
+  const reset=()=>{queries=0;reads=0;auth=0;drift=false;denyAfter=false;denyBefore=false;failStorage=false;};
+  const pins=await proof.verify(input,authorize);
+  assert.deepEqual(pins.map(p=>[p.attachment_id,p.media_asset_id]),[[b,assetB],[a,assetA]]);
+  assert.equal(queries,2);assert.equal(auth,2);assert.equal(reads,2);assert.ok(Object.isFrozen(pins)&&Object.isFrozen(pins[0]));
+  for(const bad of [{...input,expectedVersion:version-1},{...input,scope:{...scope,personId:createCanonicalId()}},
+    {...input,scope:{...scope,centerId:createCanonicalId()}},{...input,attachmentIds:[a]},{...input,attachmentIds:[a,a]},
+    {...input,attachmentIds:[a,createCanonicalId()]}]){
+   reset();await assert.rejects(proof.verify(bad,authorize),/media proof conflict/);assert.equal(reads,0);
+  }
+  reset();denyBefore=true;await assert.rejects(proof.verify(input,authorize),/denied/);assert.equal(queries,0);assert.equal(reads,0);
+  reset();denyAfter=true;await assert.rejects(proof.verify(input,authorize),/denied/);assert.equal(reads,2);assert.equal(queries,1);
+  reset();drift=true;await assert.rejects(proof.verify(input,authorize),/media proof conflict/);assert.equal(queries,2);
+  reset();failStorage=true;await assert.rejects(proof.verify(input,authorize),/storage rejected/);assert.equal(queries,1);
+  reset();x.reserve();
+  const now=Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(x.post)!.version);
+  await assert.rejects(proof.verify({...input,expectedVersion:now},authorize),/media proof conflict/);assert.equal(reads,0);
+  assert.equal(db.prepare("SELECT count(*) n FROM piner_post_current_publication").get()!.n,0);
+ }finally{db.close();}
+});
+
+/** PAP-2472 actual command and authority on isolated migrated SQLite. */
+import {BoDirectPublicationAuthority,BoDirectPublicationService,BO_DIRECT_PUBLISH_PERMISSION} from "../src/modules/piner-post/application/bo-direct-publication-service";
+void test("PAP-2472 actual direct command is atomic, authorized, pinned and replay-safe",async()=>{
+ const {parseCanonicalId}=await import("../src/platform/ids/canonical-id");
+ const x=setup(),db=x.db;db.exec(draft);laterMigrations(db);upgrade(db,numbered);
+ try{
+  const f=withDiary(x),a=x.reserve(),asset=x.confirm(a);
+  const version=Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(x.post)!.version);
+  class Stmt{
+   constructor(readonly query:string,readonly args:unknown[]=[]){}
+   bind(...args:unknown[]){return new Stmt(this.query,args)}
+   first<T>(){return Promise.resolve((db.prepare(this.query).get(...this.args as never[])??null) as T|null)}
+   all<T>(){return Promise.resolve({results:db.prepare(this.query).all(...this.args as never[]) as T[]})}
+  }
+  let batches=0,reads=0,deny=false,uncertain=false;
+  const d1={prepare:(q:string)=>new Stmt(q),batch:(stmts:Stmt[])=>{
+   batches++;db.exec("BEGIN IMMEDIATE");
+   let result;
+   try{result=stmts.map(s=>db.prepare(s.query).run(...s.args as never[]));db.exec("COMMIT");}
+   catch(e){db.exec("ROLLBACK");return Promise.reject(e instanceof Error?e:new Error(String(e)));}
+   return uncertain?Promise.reject(Error("response lost")):Promise.resolve(result);
+  }} as unknown as D1Database;
+  const centerId=parseCanonicalId<"center">(x.center),userId=parseCanonicalId<"access_user">(x.actor);
+  const principal={userId,staffMemberId:null,externalProvider:"local_password" as const,externalSubject:"synthetic",email:"qa@example.invalid"};
+  const ctx={requestId:createCanonicalId<"request">(),environment:"staging" as const,actor:{actorType:"user" as const,actorId:userId,subject:"synthetic"}};
+  const permissions:string[]=[];
+  const access:ConstructorParameters<typeof BoDirectPublicationAuthority>[1]={
+   validatePrincipal:()=>Promise.resolve(principal),authorizeSurface:()=>Promise.resolve(),
+   authorize:(_p,k)=>{permissions.push(k);return k===BO_DIRECT_PUBLISH_PERMISSION&&deny?Promise.reject(Error("denied publish")):Promise.resolve();},
+   getAuthorizedBoFeatureCenterScope:()=>Promise.resolve({global:false,centerIds:[centerId]}),
+   getAuthorizedCenterScope:()=>Promise.resolve({global:false,centerIds:[centerId]}),
+   hasFounderCenterAuthority:()=>Promise.resolve(false)
+  };
+  const authority=new BoDirectPublicationAuthority(d1,access,()=>new Date(at));
+  const proof=new DraftPublicationMediaProof(d1,{readPinned:()=>{reads++;return Promise.resolve(new ArrayBuffer(10));}},"private-bucket");
+  const svc=new BoDirectPublicationService(d1,authority,proof,()=>new Date(at));
+  const input={postId:x.post,centerId:x.center,expectedVersion:version,attachmentIds:[a,f.a],idempotencyKey:"direct-publication-0001"};
+  const current=()=>db.prepare("SELECT * FROM piner_post_current_publication WHERE post_id=?").get(x.post);
+  const count=(t:string)=>db.prepare("SELECT count(*) n FROM "+t).get()!.n;
+  const bad=(e:unknown)=>(e as {httpStatus:number}).httpStatus===409;
+  deny=true;await assert.rejects(svc.execute(ctx,principal,input),/denied publish/);deny=false;
+  assert.equal(reads,0);assert.equal(batches,0);assert.ok(permissions.includes(BO_DIRECT_PUBLISH_PERMISSION));assert.ok(!permissions.includes("piner.post.submit"));
+  await assert.rejects(svc.execute({...ctx,environment:"production"},principal,input),(e:unknown)=>(e as {httpStatus:number}).httpStatus===403);
+  await assert.rejects(svc.execute(ctx,principal,{...input,centerId:createCanonicalId()}),(e:unknown)=>(e as {httpStatus:number}).httpStatus===403);
+  const original=x.snapshot(),before=count("audit_events");
+  const badProof=new BoDirectPublicationService(d1,authority,{verify:async(i,auth)=>(await proof.verify(i,auth)).map(p=>({...p,storage_version:"changed"}))},()=>new Date(at));
+  await assert.rejects(badProof.execute(ctx,principal,input),bad);
+  assert.deepEqual(x.snapshot(),original);assert.equal(count("audit_events"),before);assert.equal(count("piner_post_submissions"),0);assert.equal(current(),undefined);
+  uncertain=true;const result=await svc.execute(ctx,principal,input);uncertain=false;
+  assert.deepEqual(result,{action:"DIRECT_PUBLISH",postId:x.post,centerId:x.center,submittedVersion:version+1,committedVersion:version+2,replayed:true});
+  assert.equal(current()!.editorial_version,version+2);assert.equal(count("audit_events"),Number(before)+2);
+  assert.equal(count("piner_post_submissions"),1);assert.equal(count("piner_post_editorial_events"),1);
+  assert.deepEqual(db.prepare("SELECT attachment_id,media_asset_id FROM piner_post_publication_media WHERE post_id=? ORDER BY position").all(x.post).map(r=>[r.attachment_id,r.media_asset_id]),[[a,asset],[f.a,f.asset]]);
+  assert.equal(db.prepare("SELECT position FROM piner_post_submission_diary_media WHERE post_id=?").get(x.post)!.position,2);
+  const n=batches,m=reads;
+  assert.equal((await svc.execute(ctx,principal,input)).replayed,true);
+  assert.equal(batches,n);assert.equal(reads,m);
+  await assert.rejects(svc.execute(ctx,principal,{...input,attachmentIds:[f.a,a]}),bad);
+  await assert.rejects(svc.execute(ctx,principal,{...input,idempotencyKey:"direct-publication-0002"}),bad);
+  deny=true;await assert.rejects(svc.execute(ctx,principal,input),/denied publish/);deny=false;
+  assert.equal(batches,n);assert.equal(reads,m);assert.equal(count("piner_post_editorial_events"),1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});

@@ -1,3 +1,7 @@
+import {BoDirectPublicationBoundary} from "./bo-direct-publication-boundary";
+import {BoDirectPublicationAuthority,BoDirectPublicationService} from "../../modules/piner-post/application/bo-direct-publication-service";
+import {DraftPublicationMediaProof} from "../../modules/piner-post/application/bo-direct-publication-media-proof";
+import {BoEditorialProjectionService} from "../../modules/piner-post/application/bo-editorial-projection-service";
 /** PAP-2133 / PNR-APP-HUB: private BO draft dispatcher, registered only in BO. */
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
@@ -26,6 +30,15 @@ function body(value:unknown,allowed:readonly string[]){if(!value||typeof value!=
 export async function dispatchBoPostDraft(env:Env,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest,injected?:PostDraftService){
  const raw=request.path.replace(/^\/+/,""),base="learning/piner-posts",rawPath=raw.split("?")[0]!;
  if(rawPath!==base&&!rawPath.startsWith(base+"/"))return null;
+ if(/^learning\/piner-posts\/[0-9a-f-]{36}\/(publish|editorial-state)$/.test(rawPath)){
+  if(ctx.environment!=="staging"&&ctx.environment!=="development")unsupported();
+  const bucket=env.MEMBER_MEDIA,identity=env.MEMBER_MEDIA_BUCKET_IDENTITY?.trim();
+  if(!bucket||!identity)throw new DomainError({code:ErrorCode.MemberContentMediaStorageUnavailable,message:"Post media storage is unavailable",category:"infrastructure",httpStatus:503,retryable:true});
+  const posts=injected??new PostDraftService(env.DB,access,undefined,async ids=>(await resolvePayrollVerifiedNames(env.DB,[],ids)).actors,new PostWorkflowAuthority(env.DB,access));
+  const proof=new DraftPublicationMediaProof(env.DB,new R2PostAttachmentStorage(bucket),identity);
+  const commands=new BoDirectPublicationService(env.DB,new BoDirectPublicationAuthority(env.DB,access),proof);
+  return new BoDirectPublicationBoundary(commands,new BoEditorialProjectionService(env.DB,posts)).dispatch(ctx,principal,request);
+ }
  const diaryRead=await dispatchBoPostDiaryRead(env,ctx,access,principal,request);
  if(diaryRead)return diaryRead;
  const match=/^learning\/piner-posts\/([0-9a-f-]{36})$/.exec(rawPath),peopleRoute=rawPath===base+"/people";
