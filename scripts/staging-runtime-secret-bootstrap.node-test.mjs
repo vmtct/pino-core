@@ -110,11 +110,11 @@ test("PAP-2273 one-shot and repo-native Staging Worker mutators use scoped share
     mutators.push(name);
     const title = targetTitles.get(name);
     if (name === "candidate-staging-deploy.yml") {
-      assert.match(text, /workflow_run:/);
-      assert.match(text, /workflows: \["CI"\]/);
-      assert.match(text, /branches: \[main\]/);
-      assert.match(text, /github\.event\.workflow_run\.conclusion == 'success'/);
-      assert.match(text, /github\.event\.workflow_run\.event == 'push'/);
+      assert.match(text, /schedule:/);
+      assert.ok(text.includes("cron: '0 14 * * *'"));
+      assert.doesNotMatch(text, /^  workflow_run:/m);
+      assert.ok(text.includes("github.actor == 'vmtct'"));
+      assert.ok(text.includes("github.triggering_actor == 'vmtct'"));
       assert.match(text, /group: pino-core-staging-worker-mutation/);
       assert.match(text, /cancel-in-progress: false/);
       continue;

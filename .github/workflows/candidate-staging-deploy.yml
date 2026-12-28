@@ -1,11 +1,9 @@
 name: Staging CD
 
-# PAP-1026: exactly one automatic Core staging release lane. Production remains manual.
+# PAP-3159: nightly Core Staging after 21:00 ICT; explicit Founder manual only. Production remains manual.
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
-    branches: [main]
+  schedule:
+    - cron: '0 14 * * *'
   workflow_dispatch:
 
 permissions:
@@ -20,15 +18,14 @@ concurrency:
 env:
   CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
   CORE_STAGING_WORKER: pino-core-staging
-  CORE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  CORE_SHA: ${{ github.sha }}
 
 jobs:
   release:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main')
+      github.repository == 'vmtct/pino-core' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' ||
+       (github.event_name == 'workflow_dispatch' && github.actor == 'vmtct' && github.triggering_actor == 'vmtct'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # This one serialized release holds the D1 writer lock at workflow level
@@ -47,13 +44,17 @@ jobs:
         with:
           node-version: 24.19.0
           cache: npm
+      - name: Admit nightly window or Founder manual CD
+        env:
+          SCHEDULE_CRON: ${{ github.event.schedule }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: node scripts/nightly-staging-admission.mjs
       - run: npm ci
       - name: Verify immutable main, exact CI and staging-only bindings
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           ACTOR: ${{ github.actor }}
-          TRIGGER_CI_RUN: ${{ github.event.workflow_run.id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -66,9 +67,6 @@ jobs:
           ci="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
           latest="$(jq -c --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha == $sha and .event == "push")] | sort_by(.id) | last // empty' <<<"$ci")"
           jq -e '.status == "completed" and .conclusion == "success" and .run_attempt >= 1' <<<"$latest" >/dev/null
-          if [ "$EVENT" = workflow_run ]; then
-            test "$(jq -r '.id' <<<"$latest")" = "$TRIGGER_CI_RUN"
-          fi
           node -e '
             const c = JSON.parse(require("node:fs").readFileSync("./wrangler.jsonc","utf8"));
             const s = c.env.staging, p = c.env.production;
