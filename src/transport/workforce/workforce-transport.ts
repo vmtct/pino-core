@@ -40,6 +40,7 @@ import { parseCanonicalId } from "../../platform/ids/canonical-id";
 import { dispatchClassOpening } from "./class-opening-transport";
 import { dispatchReceptionReady } from "./reception-ready-transport";
 import { staffPinService } from "../tos/staff-pin-transport";
+import { appendTosActionIntents } from "./tos-action-intent-transport";
 
 export interface WorkforceRequest { method: string; path: string; body?: unknown; idempotencyKey?: string }
 export interface WorkforceTransportContext { serverObservedIp?: string; expectedCoreVersionId?: string }
@@ -75,6 +76,7 @@ async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,re
     if(!principal)throw new Error("ACCESS_PRINCIPAL_RESOLVER_REQUIRED");
     if(support){
       const photoPath=request.path.replace(/^\/+|\/+$/g,"");
+      if(photoPath==="action-intents") throw new DomainError({code:ErrorCode.AccessSupportSessionReadOnly,message:"TOS action observation requires Staff access",category:"forbidden",httpStatus:403});
       if(photoPath==="training/academy") throw new DomainError({code:ErrorCode.AccessSupportSessionReadOnly,message:"Academy requires Staff access",category:"forbidden",httpStatus:403});
       if(photoPath==="reception/intake/lookup" || photoPath==="reception/intake/submit") throw new DomainError({code:ErrorCode.AccessSupportSessionReadOnly,message:"Reception intake unavailable in support sessions",category:"forbidden",httpStatus:403});
       if(photoPath.startsWith("timekeeping/photo/"))
@@ -96,6 +98,7 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   const method = request.method.toUpperCase();
   const path = request.path.replace(/^\/+|\/+$/g, "");
   const input = objectBody(request.body);
+  if(path==="action-intents"&&method==="POST"&&env.APP_ENV==="staging")return appendTosActionIntents(env.DB,principal,input,context.requestId);
   const staff = new StaffRecordsService(env.DB, { authorize: access.authorize.bind(access), authorizeSelfProfileMutation: access.authorizeSelfProfileMutation.bind(access), authorizeInternalDirectoryRead: () => Promise.reject(new Error("Directory reads are outside the self-service transport")) }, new R2PrivateStaffDocumentStorage(env.STAFF_DOCUMENTS));
   const shifts = shiftService(env, access);
   const timekeeping = timekeepingService(env, access);
