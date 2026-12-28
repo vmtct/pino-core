@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {DatabaseSync} from 'node:sqlite';import {QuoteRecipientAdmission} from '../src/modules/identity/application/quote-recipient-admission.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import {DatabaseSync} from 'node:sqlite';import {QuoteRecipientAdmission,quoteRecipientWriteFence} from '../src/modules/identity/application/quote-recipient-admission.ts';
 const id=n=>'01800000-0000-7000-8000-'+String(n).padStart(12,'0');
 const fixed=()=>new Date('2026-12-28T12:00:00.000Z');
 function fixture(){const db=new DatabaseSync(':memory:');db.exec(`CREATE TABLE parent_user_identity_view(id TEXT,status TEXT);CREATE TABLE parent_center_affiliations(parent_user_id TEXT,center_id TEXT,status TEXT);CREATE TABLE centers(id TEXT,status TEXT);CREATE TABLE guardian_relationships(parent_user_id TEXT,student_id TEXT,status TEXT,effective_from TEXT,effective_until_exclusive TEXT);CREATE TABLE student_profiles(id TEXT,status TEXT);CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT);CREATE TABLE subscriptions(id TEXT,student_profile_id TEXT,lifecycle TEXT);CREATE TABLE enrollments(subscription_id TEXT,running_class_id TEXT,effective_from_local_date TEXT,effective_until_exclusive_local_date TEXT);CREATE TABLE running_classes(id TEXT,center_id TEXT);CREATE TABLE mytime_guest_identity_view(id TEXT,center_id TEXT,category TEXT);`);
@@ -12,3 +12,25 @@ test('active Center enrollment alternative matches existing parent picker',async
 test('minor or unknown guest cannot be treated as independent existing adult',async()=>{const f=fixture();try{for(const category of ['MINOR','UNKNOWN']){f.run('UPDATE mytime_guest_identity_view SET category=? WHERE id=?',category,id(4));await assert.rejects(f.service.resolve({},id(3),{mode:'INDEPENDENT_MYTIME',guestId:id(4)}),e=>e.httpStatus===403)}assert.deepEqual(await f.service.resolve({},id(3),{mode:'INDEPENDENT_MYTIME',learnerName:'Người học mẫu'}),{mode:'INDEPENDENT_MYTIME',learnerName:'Người học mẫu',consultationOnly:true})}finally{f.close()}});
 test('strict keys prevent forged scope and intake canonical IDs',async()=>{const f=fixture();try{for(const input of [{...pair(),centerId:id(23)},{mode:'NEW_PARENT_NEW_LEARNER',parentName:'',learnerName:'Mới'}, {...pair(),learnerId:'fake'},{mode:'INDEPENDENT_MYTIME',guestId:id(4),learnerName:'X'}])await assert.rejects(f.service.resolve({},id(3),input),e=>e.httpStatus===400)}finally{f.close()}});
 test('shift permission denial propagates even for new intake text',async()=>{const f=fixture();try{const s=new QuoteRecipientAdmission(f.d1,{require:async()=>{throw Error('denied')}},fixed);await assert.rejects(s.resolve({},id(3),{mode:'NEW_PARENT_NEW_LEARNER',parentName:'PH',learnerName:'HV'}),/denied/)}finally{f.close()}});
+
+test('same-statement recipient fence denies a relationship revoked after a successful preflight',async()=>{
+ const f=fixture();try{
+  const recipient=await f.service.resolve({},id(3),pair());
+  const fence=quoteRecipientWriteFence(recipient,id(3),fixed());
+  f.db.exec('CREATE TABLE synthetic_quote_intent(id TEXT PRIMARY KEY)');
+  const write=key=>f.run('INSERT INTO synthetic_quote_intent SELECT ? WHERE '+fence.sql,key,...fence.bindings).changes;
+  assert.equal(write('valid'),1);
+  f.run("UPDATE guardian_relationships SET status='INACTIVE' WHERE parent_user_id=?",id(1));
+  assert.equal(write('revoked'),0);
+ }finally{f.close()}
+});
+test('recipient predicates cover parent-only, adult guest and unlinked intake with Center isolation',async()=>{
+ const f=fixture();try{
+  const c=id(3), parent=await f.service.resolve({},c,{mode:'EXISTING_PARENT_NEW_LEARNER',parentId:id(1),learnerName:'Test'}), guest=await f.service.resolve({},c,{mode:'INDEPENDENT_MYTIME',guestId:id(4)}), intake=await f.service.resolve({},c,{mode:'NEW_PARENT_NEW_LEARNER',parentName:'Test',learnerName:'Test'});
+  const ok=(r,center=c)=>{const p=quoteRecipientWriteFence(r,center,fixed());return f.db.prepare('SELECT '+p.sql+' AS allowed').get(...p.bindings).allowed};
+  assert.equal(ok(parent),1);assert.equal(ok(guest),1);assert.equal(ok(intake),1);
+  assert.equal(ok(parent,id(23)),0);assert.equal(ok(guest,id(23)),0);
+  f.run("UPDATE mytime_guest_identity_view SET category='MINOR' WHERE id=?",id(4));assert.equal(ok(guest),0);
+  f.run("UPDATE centers SET status='inactive' WHERE id=?",c);assert.equal(ok(intake),0);
+ }finally{f.close()}
+});

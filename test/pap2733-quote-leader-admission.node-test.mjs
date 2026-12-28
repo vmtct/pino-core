@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {QuoteLeaderAdmission,QUOTE_TOS_DRAFT_PERMISSIONS} from '../src/modules/workforce/application/quote-leader-admission.ts';
+import {QuoteLeaderAdmission,QUOTE_TOS_DRAFT_PERMISSIONS,quoteLeaderWriteFence} from '../src/modules/workforce/application/quote-leader-admission.ts';
 const id=n=>('01800000-0000-7000-8000-'+String(n).padStart(12,'0'));
 const schema=`CREATE TABLE access_users(id TEXT,staff_member_id TEXT,status TEXT);
 CREATE TABLE workforce_staff_members(id TEXT,status TEXT);
@@ -50,3 +50,28 @@ test('explicit quote permission denial is not overridden by valid shift',async()
 test('surface denial is not overridden by valid shift',async()=>{const f=fixture();try{const s=new QuoteLeaderAdmission(f.db,{...f.access,authorizeSurface:async()=>{throw Error('surface denied')}});await assert.rejects(s.require(f.principal(),'read',id(3)),/surface denied/)}finally{f.close()}});
 test('leadership cancellation during asynchronous check fails closed',async()=>{const f=fixture();try{const s=new QuoteLeaderAdmission(f.db,{...f.access,authorizeSurface:async()=>{f.exec("UPDATE workforce_shift_leader_responsibilities SET status='CANCELLED' WHERE id=?",id(6))}});await assert.rejects(s.require(f.principal(),'read',id(3)),e=>e.httpStatus===403)}finally{f.close()}});
 test('checkout after earlier successful read requires fresh denial',async()=>{const f=fixture();try{await f.service.require(f.principal(),'list',id(3));f.exec("UPDATE workforce_timekeeping_sessions SET status='CLOSED' WHERE id=?",id(4));await assert.rejects(f.service.require(f.principal(),'update',id(3)),e=>e.httpStatus===403)}finally{f.close()}});
+
+test('same-statement workforce fence commits exactly one draft only during the verified shift',async()=>{
+ const f=fixture();try{
+  f.sql.exec('CREATE TABLE synthetic_quote_intent(id TEXT PRIMARY KEY, center_id TEXT NOT NULL)');
+  const scope=await f.service.require(f.principal(),'create',id(3)), fence=quoteLeaderWriteFence(scope);
+  const write=key=>f.exec('INSERT INTO synthetic_quote_intent SELECT ?,? WHERE '+fence.sql,key,scope.centerId,...fence.bindings).changes;
+  assert.equal(write('valid'),1);
+  f.exec("UPDATE workforce_timekeeping_sessions SET status='CLOSED' WHERE id=?",id(4));
+  assert.equal(write('checkout'),0);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM synthetic_quote_intent').get().n,1);
+ }finally{f.close()}
+});
+for(const [label,change] of [
+ ['reassigned session',f=>{f.exec("UPDATE workforce_timekeeping_sessions SET id=? WHERE id=?",id(9),id(4))}],
+ ['duplicate leadership',f=>{f.exec('INSERT INTO workforce_shift_leader_responsibilities VALUES(?,?,?,?,?,?)',id(8),id(5),id(3),'2026-12-28',id(7),'ACTIVE')}],
+ ['disabled actor',f=>{f.exec("UPDATE access_users SET status='suspended' WHERE id=?",id(1))}],
+ ['canceled duty',f=>{f.exec("UPDATE workforce_shift_leader_responsibilities SET status='CANCELLED' WHERE id=?",id(6))}]
+])test('atomic workforce write denies '+label,async()=>{
+ const f=fixture();try{
+  const scope=await f.service.require(f.principal(),'update',id(3)),fence=quoteLeaderWriteFence(scope);
+  f.sql.exec('CREATE TABLE synthetic_quote_intent(id TEXT PRIMARY KEY)');
+  change(f);assert.equal(f.exec('INSERT INTO synthetic_quote_intent SELECT ? WHERE '+fence.sql,'draft',...fence.bindings).changes,0);
+ }finally{f.close()}
+});
+test('read admission cannot be converted to a write fence',async()=>{const f=fixture();try{const s=await f.service.require(f.principal(),'read',id(3));assert.throws(()=>quoteLeaderWriteFence(s),e=>e.httpStatus===403)}finally{f.close()}});

@@ -37,6 +37,20 @@ const rowValid=(row:ScopeRow,principal:AccessPrincipal,centerId:string):boolean=
  [row.userId,row.staffMemberId,row.sessionId,row.assignmentId,row.responsibilityId,row.centerId].every(isCanonicalId)&&
  /^\d{4}-\d{2}-\d{2}$/.test(row.workDate);
 
+/**
+ * Candidate SQL predicate for the SAME database statement as a quote draft write.
+ * This is only the workforce part of the fence, not a complete authorization:
+ * the caller still needs trusted actor, current ACL, recipient and record predicates.
+ * Never use a previously checked boolean or expose the predicate to a client.
+ */
+export function quoteLeaderWriteFence(scope:QuoteLeaderScope):{sql:string;bindings:string[]} {
+ if(scope.action!=="create"&&scope.action!=="update")return denied();
+ return {
+  sql:"(SELECT COUNT(*)=1 AND COALESCE(SUM(CASE WHEN sessionId=? AND assignmentId=? AND responsibilityId=? AND workDate=? THEN 1 ELSE 0 END),0)=1 FROM ("+ACTIVE_SCOPE_SQL+"))",
+  bindings:[scope.sessionId,scope.assignmentId,scope.responsibilityId,scope.workDate,scope.userId,scope.staffMemberId,scope.centerId],
+ };
+}
+
 export class QuoteLeaderAdmission {
  constructor(private readonly db:D1Database,private readonly access:QuoteAccess,private readonly clock:()=>Date=()=>new Date()){}
  async require(principal:AccessPrincipal,action:string,requestedCenterId:string):Promise<QuoteLeaderScope>{
@@ -46,14 +60,14 @@ export class QuoteLeaderAdmission {
   const verified=await this.access.validatePrincipal(principal);
   if(verified.userId!==principal.userId||verified.staffMemberId!==principal.staffMemberId)return denied();
   const at=this.clock().toISOString();
-  const resource={centerId,targetStaffMemberId:verified.staffMemberId!};
+  const resource={centerId,targetStaffMemberId:verified.staffMemberId};
   // The access service independently checks action and surface grants. A handoff
   // or generic timekeeping grant must never substitute for the quote permission.
   await this.access.authorize(verified,QUOTE_TOS_DRAFT_PERMISSIONS[action],resource,at);
   const {results}=await this.db.prepare(ACTIVE_SCOPE_SQL).bind(verified.userId,verified.staffMemberId,centerId).all<ScopeRow>();
   const row=results[0];
   if(results.length!==1||!row||!rowValid(row,verified,centerId))return denied();
-  await this.access.authorizeSurface(verified,"TOS",resource,{staffMemberId:verified.staffMemberId!,active:true},at);
+  await this.access.authorizeSurface(verified,"TOS",resource,{staffMemberId:verified.staffMemberId,active:true},at);
   // Re-read after asynchronous authorization; still not a write admission/capability token.
   const reread=await this.db.prepare(ACTIVE_SCOPE_SQL).bind(verified.userId,verified.staffMemberId,centerId).all<ScopeRow>();
   if(reread.results.length!==1||!reread.results[0]||!rowValid(reread.results[0],verified,centerId)||
