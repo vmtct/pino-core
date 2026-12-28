@@ -39,12 +39,12 @@ const page=['limit=50','offset=0'], filters=[...page,'search','status','level','
 const catalog='catalog.learning.view';
 const mission='learning/missions';
 for(const [surface,pin,acl] of [
-  ['ho','bfdea34b1c0c13ec3e4f5e7ab01d72637fd954b4',catalog],
+  ['ho','889efb319ca319349da12fbd1bc5affe8201d93a',catalog],
   ['bo','333e7f8cf43e6de7f6ec908fb627e83d1ffbdbcc','BO entry + (catalog.learning.view OR student.mission_assignment.view with authorized Center scope, assignment-only restricted to PINO Afterschool)'],
   ['tos','2dc28bae286c50287f45bcb684976e39660deaba','TOS staff proof + '+catalog+' / PINO Afterschool']
 ]){
   const add=bind(surface,'learning-mission-transport',pin,acl);
-  add(mission,surface==='tos'?[...page,'search']:surface==='ho'?[...filters,'tagId[] (repeat tagId)']:filters,
+  add(mission,surface==='tos'?[...page,'search']:surface==='ho'?[...filters,'tagId[] (Staging/dev, max 20 distinct)']:filters,
     surface==='tos'?'ACTIVE Afterschool missions':'Mission list with Staging tags');
   add(mission+'/{missionId}',['missionId UUID'],surface==='bo'?'Mission with Staging tags':'Mission');
   if(surface==='tos')add(mission+'/eligible',['centerId!','runningClassId!','studentId!','localDate!','teachingContextKey!',...page],
@@ -108,9 +108,24 @@ config('ho/checklist/{id}',['id!','expectedVersion!','label!','mode!','status!']
 const trainingSelf=bind('workforce','academy','9b35a67fd7c6862c23d9132829daf6445bd30072','TOS + active Center membership + workforce.training.view_self');
 trainingSelf('training/academy',['centerId!','code'],'PTS module summaries or saved step and current exam, no keys');
 trainingSelf('training/academy',['centerId!','code!','version!','action!','rev','choice','index','examId','slideId','text','Idempotency-Key!'],'Saved learning state or feedback receipt','TOS + active Center membership + workforce.training.view_self + workforce.training.progress_self','POST');
-bind('workforce','workforce-training-transport','3351d0194f9b1655543f5d9924f6e84b221deab2','BO + workforce.training.view at Center')('academy/feedback',['centerId!','offset'],'Feedback page without staff identity for BO export to PTS');
+bind('workforce','workforce-training-transport','6baed9f444b00522baa559523360ea9f8317373a','Staging BO + workforce.training.view at Center')('academy/feedback',['centerId!','offset'],'Feedback page without staff identity for BO export to PTS');
 const actionIntent=bind('workforce','tos-action-intent-transport','afe0c7a3332fdaad3e6f33470519a52b89b0e038','TOS authorized Staff, current active Center membership, no support actor; Staging only; observation does not grant business action authority');
 actionIntent('action-intents',['centerId UUIDv7!','expectedActorId UUIDv7 bound to verified Staff!','events 1..25!','client event UUIDv4, attemptId for terminal, allowlisted action/outcome/reason, ISO client timestamp'],'Exact acceptedIds; immutable client observations, no authoritative domain success','TOS Staff + exact current Center membership, no support','POST');
+// PAP-3142. Core Founder dispatch only. Pi3 offline planner is not a live caller.
+const comp=bind('founder','companion-v2','0cd11a7433e24b1557ae96570d806d16e886cbe6','Verified Founder, non-production');
+const prefix='pinoria/companions/v2/';
+const owner=['studentProfileId!','centerId!'];
+const scoped='Verified Founder, non-production, active learner affiliation in supplied Center';
+comp(prefix+'catalog',[],'Species keys, immutable revisions and status');
+contracts.at(-1).capabilitiesForThisOperation.jsonExport=true;
+for(const op of ['preview','drafts']){
+ comp(prefix+op,['schema!','version!','library!','expectedVersions!'],'Per-key action and Core version',undefined,'POST');
+ Object.assign(contracts.at(-1).capabilitiesForThisOperation,{jsonImport:true,bulkWrite:op==='drafts'});
+}
+comp(prefix+'publish',['revisionId!','expectedVersion!','eggAssetKey!','presentationProfileKey!','forms!','variants (Pina only)'],'Active species ID and key',undefined,'POST');
+comp(prefix+'grants',[...owner,'speciesId!','sourceKey!','kind!'],'Grant ID, kind and replay flag',scoped,'POST');
+comp(prefix+'owned',owner,'Grants, ownership and attendance progress',scoped,'POST');
+comp(prefix+'hatch',[...owner,'grantId!'],'Stable instance ID and replay flag',scoped+'; open visit and delivered PRESENT sessions for new hatch','POST');
 const args=process.argv.slice(2);
 const query=args.filter(x=>x!=='--check').join(' ').toLowerCase();
 const matches=x=>JSON.stringify(x).toLowerCase().includes(query);
