@@ -20,14 +20,14 @@ export interface SubscriptionSpecialtyMissionGate {
 }
 interface EvidenceRow {
   mission_id:string;code:string;name:string;level:number;
-  subscription_count:number;specialty_id:string|null;grant_start:string|null;
+  subscription_count:number;subscription_id:string|null;specialty_id:string|null;grant_start:string|null;
   prerequisite_id:string|null;prerequisite_completed:number;
 }
 const validDate=(date:string)=>/^\d{4}-\d{2}-\d{2}$/.test(date)&&
   Number.isFinite(Date.parse(date+"T12:00:00Z"))&&new Date(date+"T12:00:00Z").toISOString().slice(0,10)===date;
 
 // One statement, one read snapshot; no cross-subscription OR and no SQL writes.
-// The active-subscription count is independent of whether a grant exists.
+// Evaluate each active subscription independently; never union grant evidence.
 // Retain an unlinked active/READY mission (it is locked, not hidden).
 const subscriptionSql = [
  "WITH scope AS (SELECT ? center_id, ? student_id, ? path_id, ? local_date),",
@@ -38,25 +38,25 @@ const subscriptionSql = [
  " AND s.lifecycle='ACTIVE' AND s.service_starts_on<=q.local_date",
  " AND (s.contractual_ends_on IS NULL OR s.contractual_ends_on>=q.local_date)",
  " AND EXISTS (SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=s.student_profile_id AND a.center_id=s.center_id)),",
- "sub_count AS (SELECT COUNT(*) n FROM eligible_subs),",
- "singleton AS (SELECT id FROM eligible_subs WHERE (SELECT n FROM sub_count)=1)",
+ "sub_count AS (SELECT COUNT(*) n FROM eligible_subs)",
 ].join(" ");
 const evidenceSql = [subscriptionSql,
  " SELECT m.id mission_id,m.code,m.name,m.level,(SELECT n FROM sub_count) subscription_count,",
- " v2.id specialty_id,g.effective_from_local_date grant_start,pr.prerequisite_specialty_id prerequisite_id,",
+ " s.id subscription_id,v2.id specialty_id,g.effective_from_local_date grant_start,pr.prerequisite_specialty_id prerequisite_id,",
  " CASE WHEN pre.id IS NOT NULL AND pg.completed=1 AND pg.effective_from_local_date<=q.local_date",
  " AND date(pg.completed_at,'+7 hours')<=q.local_date THEN 1 ELSE 0 END prerequisite_completed",
  " FROM learning_missions m CROSS JOIN scope q",
+ " LEFT JOIN eligible_subs s ON 1=1",
  " LEFT JOIN (learning_specialty_v2_mission_links ml JOIN learning_specialties_v2 v2",
  " ON v2.id=ml.specialty_id AND v2.status='ACTIVE')",
  " ON ml.mission_id=m.id AND v2.path_program_id=m.path_program_id",
- " LEFT JOIN subscription_specialty_grants g ON g.specialty_id=v2.id AND g.subscription_id=(SELECT id FROM singleton)",
+ " LEFT JOIN subscription_specialty_grants g ON g.specialty_id=v2.id AND g.subscription_id=s.id",
  " LEFT JOIN learning_specialty_v2_prerequisites pr ON pr.specialty_id=v2.id",
  " LEFT JOIN learning_specialties_v2 pre ON pre.id=pr.prerequisite_specialty_id",
  " AND pre.status='ACTIVE' AND pre.path_program_id=q.path_id",
- " LEFT JOIN subscription_specialty_grants pg ON pg.specialty_id=pre.id AND pg.subscription_id=(SELECT id FROM singleton)",
+ " LEFT JOIN subscription_specialty_grants pg ON pg.specialty_id=pre.id AND pg.subscription_id=s.id",
  " WHERE m.id IN (SELECT value FROM json_each(?)) AND m.path_program_id=q.path_id",
- " AND m.status='ACTIVE' AND m.reconciliation_status='READY' AND (m.category IS NULL OR m.category='PINO Afterschool') ORDER BY m.id,v2.id,pr.prerequisite_specialty_id",
+ " AND m.status='ACTIVE' AND m.reconciliation_status='READY' AND (m.category IS NULL OR m.category='PINO Afterschool') ORDER BY m.id,s.id,v2.id,pr.prerequisite_specialty_id",
 ].join(" ");
 
 async function readEvidence(
@@ -85,12 +85,22 @@ function projectGates(scope:VerifiedSpecialtyOccurrenceScope,missionIds:readonly
   if(!Number.isSafeInteger(first.subscription_count)||first.subscription_count<0||
     rows.some(r=>r.subscription_count!==first.subscription_count))
    throw new TypeError("PAP-1494 invalid Subscription evidence");
-  const resolution=first.subscription_count===1?"UNIQUE":first.subscription_count===0?"NONE":"AMBIGUOUS";
-  if(resolution!=="UNIQUE"){
-   output.push({missionId:id,subscriptionResolution:resolution,specialtyAvailable:false,
-    lockReasons:[{code:"NO_EFFECTIVE_SPECIALTY_GRANT"}]});
-   continue;
+  const groups=new Map<string,EvidenceRow[]>();
+  for(const row of rows){
+   if(row.subscription_id===null)continue;
+   if(!groups.has(row.subscription_id))groups.set(row.subscription_id,[]);
+   groups.get(row.subscription_id)!.push(row);
   }
+  if(groups.size!==first.subscription_count||
+    (groups.size>0&&rows.some(r=>r.subscription_id===null)))
+   throw new TypeError("PAP-3156 inconsistent Subscription evidence");
+  const policies=[...groups.values()].map(policyFor);
+  const qualifying=policies.filter(policy=>policy.available);
+  const resolution=qualifying.length===1||groups.size===1?"UNIQUE":groups.size===0?"NONE":"AMBIGUOUS";
+  const policy=qualifying.length===1?qualifying[0]:groups.size===1?policies[0]:null;
+  output.push({missionId:id,subscriptionResolution:resolution,specialtyAvailable:policy?.available??false,
+   lockReasons:policy?.lockReasons??[{code:"NO_EFFECTIVE_SPECIALTY_GRANT"}]});
+  function policyFor(rows:EvidenceRow[]){
   const grants=new Map<string,{specialtyId:string;startDate:string}>();
   const prereqs=new Map<string,string[]>();
   const completed=new Set<string>();
@@ -105,14 +115,15 @@ function projectGates(scope:VerifiedSpecialtyOccurrenceScope,missionIds:readonly
   }
   const policy=projectSpecialtyMissionAvailability({
    occurrencePathProgramId:scope.pathProgramId,occurrenceLocalDate:scope.localDate,
-   missions:[{missionId:id,code:first.code,name:first.name,level:first.level,pathProgramId:scope.pathProgramId,
+   missions:[{missionId:id,code:rows[0]!.code,name:rows[0]!.name,level:rows[0]!.level,pathProgramId:scope.pathProgramId,
     status:"ACTIVE",reconciliation:"READY",assignmentId:null,linkedSpecialtyIds:[...prereqs.keys()],
     prerequisiteMissionIds:[]}],
    grantsForVerifiedStudent:[...grants.values()],prerequisitesBySpecialty:prereqs,
    completedSpecialtyIdsForVerifiedStudent:completed,completedMissionIdsForVerifiedStudent:new Set(),
   })[0];
   if(!policy)throw new TypeError("PAP-1494 incomplete Mission evidence");
-  output.push({missionId:id,subscriptionResolution:resolution,specialtyAvailable:policy.available,lockReasons:policy.lockReasons});
+  return policy;
+  }
  }
  return output;
 }
@@ -137,9 +148,9 @@ export async function prepareSubscriptionSpecialtyMissionWriteGuard(
  const [gate]=projectGates(scope,[missionId],rows);
  if(gate?.missionId!==missionId||!gate.specialtyAvailable||gate.lockReasons.length)return null;
  const snapshot=JSON.stringify(rows.map(r=>[r.mission_id,r.code,r.name,r.level,
-  r.subscription_count,r.specialty_id,r.grant_start,r.prerequisite_id,r.prerequisite_completed]));
+  r.subscription_count,r.subscription_id,r.specialty_id,r.grant_start,r.prerequisite_id,r.prerequisite_completed]));
  const guardSql="SELECT CASE WHEN (SELECT json_group_array(json_array(mission_id,code,name,level,"+
-  "subscription_count,specialty_id,grant_start,prerequisite_id,prerequisite_completed)) FROM ("+evidenceSql+"))=? "+
+  "subscription_count,subscription_id,specialty_id,grant_start,prerequisite_id,prerequisite_completed)) FROM ("+evidenceSql+"))=? "+
   "AND EXISTS(SELECT 1 FROM learning_missions WHERE id=? AND status='ACTIVE' AND reconciliation_status='READY' "+
   "AND (category IS NULL OR category='PINO Afterschool') AND path_program_id=? AND COALESCE(prerequisite_mission_id,'')='' AND COALESCE(prerequisite_code_snapshot,'')='') "+
   "THEN 1 ELSE abs(-9223372036854775808) END AS specialty_write_guard";
@@ -151,7 +162,7 @@ export async function prepareSubscriptionSpecialtyMissionWriteGuard(
 
 export async function learnerPlans(db:D1Database,bucket:Pick<R2Bucket,"get">,scope:{centerId:string;studentId:string;runningClassId:string;localDate:string}){
  const {results}=await db.prepare(subscriptionSql.replace("? path_id","(SELECT path_program_id FROM running_classes WHERE id=? AND center_id=?) path_id")+" "+`
- SELECT v.id,v.path_program_id path FROM singleton s
+ SELECT v.id,v.path_program_id path FROM eligible_subs s
  JOIN subscription_specialty_grants g ON g.subscription_id=s.id
  JOIN learning_specialties_v2 v ON v.id=g.specialty_id CROSS JOIN scope q
  WHERE v.path_program_id=q.path_id AND v.status='ACTIVE' AND g.effective_from_local_date<=q.local_date
@@ -161,6 +172,7 @@ export async function learnerPlans(db:D1Database,bucket:Pick<R2Bucket,"get">,sco
  WHERE pg.subscription_id=s.id AND pg.specialty_id=r.prerequisite_specialty_id
  AND pre.status='ACTIVE' AND pre.path_program_id=q.path_id AND pg.completed=1
  AND pg.effective_from_local_date<=q.local_date AND date(pg.completed_at,'+7 hours')<=q.local_date))
+ GROUP BY v.id,v.path_program_id HAVING COUNT(DISTINCT s.id)=1
  ORDER BY v.name,v.id`).bind(scope.centerId,scope.studentId,scope.runningClassId,scope.centerId,scope.localDate).all<{id:string;path:string}>();
  const plans=[];
  for(const {id,path} of results){
