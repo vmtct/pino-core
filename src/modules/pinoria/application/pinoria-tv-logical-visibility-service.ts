@@ -135,8 +135,9 @@ export class PinoriaTvLogicalVisibilityService {
     .first<{present:number}>();
    if(!existing)visible.push({id:"tvp1-default",name:"Ambient Welcome · Mặc định",scope:"DEFAULT"});
   }
+  const hasHouseAmbient=visible.some(row=>row.id===formatHouseAmbientInstanceRef(centerId));
   const localRef="tvp1-center-"+centerId;
-  if(!rows.results.some(row=>row.policy_ref===localRef)) {
+  if(!hasHouseAmbient&&!rows.results.some(row=>row.policy_ref===localRef)) {
    const own=await this.db.prepare("SELECT 1 AS present FROM pinoria_tv_logical_visibility WHERE policy_ref=? LIMIT 1")
     .bind(localRef).first<{present:number}>();
    if(!own)visible.push({id:localRef,name:"Ambient Welcome · "+center.name,scope:"CENTER"});
