@@ -20,7 +20,7 @@ const row={id:id(10),code:"ART-1",name:"Artist Mission",level:1,assignment_id:id
  status:"ACTIVE",reconciliation_status:"READY",path_program_id:path as string|null,
  prerequisite_mission_id:null as string|null,prerequisite_code_snapshot:null as string|null};
 const rejected=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,message:"denied",category:"forbidden",httpStatus:403});
-function setup(options:{empty?:boolean;missionRows?:Array<typeof row>;noOccurrence?:boolean;studentId?:string;contextKey?:string;pathId?:string;noSurface?:boolean;noFeature?:boolean;noGrant?:boolean;ambiguous?:boolean;missingPrerequisite?:boolean}={}){
+function setup(options:{empty?:boolean;missionRows?:Array<typeof row>;noOccurrence?:boolean;studentId?:string;contextKey?:string;pathId?:string;noSurface?:boolean;noFeature?:boolean;noGrant?:boolean;ambiguous?:boolean;overlap?:boolean;missingPrerequisite?:boolean}={}){
  const calls:string[]=[];let queries=0,pageSize=0;
  const fakeDb={prepare:(sql:string)=>{queries++;return {bind:(...params:unknown[])=>{calls.push("SQL:"+params.length);
    if(sql.includes("FROM global_tag_associations")){
@@ -34,11 +34,12 @@ function setup(options:{empty?:boolean;missionRows?:Array<typeof row>;noOccurren
    if(sql.startsWith("WITH scope AS")){
     expect(params.slice(0,4)).toEqual([center,student,path,date]);
     const wanted=JSON.parse(String(params[4])) as string[];
-    return {all:async()=>({results:(options.missionRows??[row]).filter(m=>wanted.includes(m.id)&&m.path_program_id===path).map(m=>({
-     mission_id:m.id,code:m.code,name:m.name,level:m.level,subscription_count:options.ambiguous?2:1,
-     specialty_id:id(50),grant_start:options.noGrant||options.ambiguous?null:"2026-10-30",
+    const subscriptions=options.ambiguous||options.overlap?[id(60),id(61)]:[id(60)];
+    return {all:async()=>({results:(options.missionRows??[row]).filter(m=>wanted.includes(m.id)&&m.path_program_id===path).flatMap(m=>subscriptions.map((subscription_id,index)=>({
+     mission_id:m.id,code:m.code,name:m.name,level:m.level,subscription_count:subscriptions.length,subscription_id,
+     specialty_id:id(50),grant_start:options.noGrant||(options.overlap&&index===1)?null:"2026-10-30",
      prerequisite_id:options.missingPrerequisite?id(51):null,prerequisite_completed:0,
-    }))})};
+    })))})};
    }
    expect(sql).toContain("m.status='ACTIVE'");
    expect(sql).toContain("m.reconciliation_status='READY'");
@@ -110,6 +111,9 @@ describe("PAP-1319 TOS Mission eligible read: authorized Staff and scoped projec
    expect(result.items[0]?.lockReasons[0]?.code).toBe("NO_EFFECTIVE_SPECIALTY_GRANT");
    expect(result.items[0]?.assignmentDefinitionEligible).toBe(true); // definition only, never a write permit
   }
+  const overlap=await call(setup({overlap:true}));
+  expect(overlap.items).toHaveLength(1);
+  expect(overlap.items[0]).toMatchObject({available:true,lockReasons:[],assignmentDefinitionEligible:true});
  });
  it("PAP-1494 preserves independent Mission prerequisite and same-Subscription reasons",async()=>{
   const prior={...row,prerequisite_mission_id:id(21)};
