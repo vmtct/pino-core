@@ -25,7 +25,7 @@ export async function settleGardenVisit(db:D1Database,ctx:RequestContext,visit:s
   return executeGardenLifecycle(db,ctx,subject,{
     world:parseCanonicalId<"pinoria_world_instance">(r.id),worldVersion:r.worldVersion,version:r.version,
     kind:"arrival",visit,key:"visit:"+visit,reason:"Sky Garden attendance"
-  },async()=>({actorId:actor.actorId,centerId:center,selfId:r.self_id,surface:"PRESENCE",role:"PA",activity:false,visit,arrivalMs}));
+  },()=>Promise.resolve({actorId:actor.actorId,centerId:center,selfId:r.self_id,surface:"PRESENCE",role:"PA",activity:false,visit,arrivalMs}));
 }
 export function scheduleGardenVisit(db:D1Database,ctx:RequestContext,visit:string,center:string,
   waitUntil?: (task:Promise<void>)=>void){
