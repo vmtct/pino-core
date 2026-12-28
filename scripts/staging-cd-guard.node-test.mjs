@@ -2238,3 +2238,17 @@ test("PAP-3087 admits only exact subscription migrations and prefix retry", () =
   }
   assert.equal(run(sources, names, "after").result, "PASS");
 });
+
+test("PAP-3152 admits only exact 0253 action intent audit migration after exact 0252", () => {
+  const names = ["0252_shift_leader_handoffs.sql", "0253_tos_action_intent_events.sql"];
+  const sources = Object.fromEntries(names.map(file =>
+    [file, readFileSync(new URL("../migrations/" + file, import.meta.url), "utf8")]));
+  const applied = names.slice(0, 1);
+  assert.deepEqual(run(sources, applied).pending, [names[1]]);
+  assert.equal(run(sources, names, "after").result, "PASS");
+  for (const file of names) {
+    assert.throws(() => run({...sources, [file]: sources[file] + "-- drift"}, applied), /PAP-3152/);
+  }
+  assert.throws(() => run({...sources, "0254_extra.sql": "CREATE TABLE extra(id);"}, applied), /PAP-3152/);
+  assert.throws(() => run(sources, []), /PAP-3152/);
+});

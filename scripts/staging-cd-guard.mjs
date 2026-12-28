@@ -11,6 +11,11 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-3152: additive TOS action intent observation table and terminal-link trigger; predecessor and SQL pinned.
+  "0253_tos_action_intent_events.sql": Object.freeze({
+    sha256: "b24dcb013d2e5ac901f97953703ccc1c782f3efb4068ed39f47d5ab0f24588b4",
+    previousHead: "0252_shift_leader_handoffs.sql",
+  }),
   // PAP-1351 Subscription consumption. Staging clone rehearsal: 29 subscriptions, 2 Diaries, zero FK violations.
   "0243_classroom_inactive_manual_inclusion.sql": Object.freeze({
     sha256: "b2cfab6c723d90f5388ea06e8da97f9fc95057a7c26422d2d06bc0dfe58f82c3",
@@ -731,6 +736,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     // PAP-2474: exact migration and predecessor bytes; never generic DDL admission.
     // PAP-2796: pin exact Stage 1 SQL and predecessor; no generic admission.
     // PAP-2850: preserve the exact applied predecessor and immutable SQL bytes.
+    if (file === "0253_tos_action_intent_events.sql") {
+      if (pending.length === 1 && isAdmittedStructuralMigration(file, contents, appliedNames, pending) &&
+          createHash("sha256").update(String(migrationSources["0252_shift_leader_handoffs.sql"])).digest("hex") ===
+            "ae249debabd3501466d123000bc6bc062b567ff7226878127d0e94dafe846151") continue;
+      fail("requires exact PAP-3152 action intent audit admission: " + file);
+    }
     if (file === "0243_classroom_inactive_manual_inclusion.sql") {
       if (pending.length === 1 && isAdmittedStructuralMigration(file, contents, appliedNames, pending) &&
           createHash("sha256").update(String(migrationSources["0242_running_class_flexible_window.sql"])).digest("hex") ===
