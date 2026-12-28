@@ -1,3 +1,4 @@
+import {companionRoute} from "./companion-v2";
 import type { FounderActorContext } from "../../app/request-context";
 import {dispatchFounderStaffRate} from "./founder-staff-rate";
 import {dispatchFounderAttributeDefinitions} from "./founder-attribute-definitions";
@@ -86,6 +87,10 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
     if(method==="GET"&&mirrorPersona){const kind=mirrorPersona[1] as FounderMirrorPersonaKind,id=founderMirrorPersonaId(mirrorPersona[2]!);const data=await mirror.get(kind,id);if(!data)notFound("Founder Mirror persona not found");return ok(data,context.requestId);}
     const mirrorLearnerPinoria=/^mirror\/personas\/learner\/([^/]+)\/pinoria$/.exec(path);
     if(method==="GET"&&mirrorLearnerPinoria)return ok(await studentPinoria.summary(founderMirrorPersonaId<"student_profile">(mirrorLearnerPinoria[1]!)),context.requestId);
+    if(path.startsWith("pinoria/companions/v2/")){
+      const data=await companionRoute(env.DB,context,method,path,body);
+      if(data!==undefined)return ok(data,context.requestId);
+    }
     if(method==="GET"&&path==="pinoria/companions/species")return ok(await companions.listSpecies(),context.requestId);
     if(method==="POST"&&path==="pinoria/companions/species")return created(await companions.createSpecies(context,companionSpeciesInput(body)),context.requestId);
     const companionSpecies=/^pinoria\/companions\/species\/([0-9a-f-]{36})(?:\/(activate|archive))?$/.exec(path);
