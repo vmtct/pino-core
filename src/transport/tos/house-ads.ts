@@ -19,7 +19,7 @@ export async function dispatchHouseAds(env:Env, request:FounderRequest, principa
   access:Pick<AccessService,"authorizeFounderHo"|"hasFounderCenterAuthority"|"authorizeSurface"|"authorize">,
   caller: {surface:"HO"} | {surface:"TOS";proof:StaffMemberAccessProof|null;support:boolean}
 ):Promise<FounderResponse|null> {
-  const match = /^pinoria\/tv-ads\/house\/(head|publish|withdraw|rollback|next|start|finish)$/.exec(request.path);
+  const match = /^pinoria\/tv-ads\/house\/(head|publish|withdraw|rollback|next|start|finish)$/.exec(request.path.replace(/^\/+|\/+$/g, ""));
   if (!match) return null;
   const action = match[1]!;
   const admin = ["head","publish","withdraw","rollback"].includes(action);

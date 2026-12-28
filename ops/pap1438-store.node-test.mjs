@@ -53,7 +53,7 @@ test('interrupt is terminal; replay does not increment caps',async()=>{
 for(const bad of [{pngBase64:'bad'},{approved:false},{endMs:1},{studentId:'no'}]){
  test('invalid publish '+Object.keys(bad)[0],()=>assert.rejects(store().manage('publish',{...draft,...bad},'founder'),{httpStatus:400}));
 }
-const req=(action,method='POST')=>({path:'pinoria/tv-ads/house/'+action,method,body:query});
+const req=(action,method='POST')=>({path:'/pinoria/tv-ads/house/'+action,method,body:query});
 for(const [name,config,request,caller] of [
  ['production',{...env,APP_ENV:'production'},req('publish'),actor],
  ['flag off',{APP_ENV:'staging'},req('publish'),actor],
