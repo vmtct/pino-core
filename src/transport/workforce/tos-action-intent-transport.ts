@@ -30,9 +30,9 @@ const record=(value:unknown):Record<string,unknown>=>{
  return value as Record<string,unknown>;
 };
 const id=(value:unknown):string=>{if(typeof value!=="string"||!idPattern.test(value))throw invalid();return value;};
-export function parseTosActionIntents(input:unknown):{centerId:string;events:TosIntentEvent[]}{
+export function parseTosActionIntents(input:unknown):{centerId:string;expectedActorId:string;events:TosIntentEvent[]}{
  const scope=record(input);
- if(Object.keys(scope).some(k=>k!=="centerId"&&k!=="events")||typeof scope.centerId!=="string"||!isCanonicalId(scope.centerId)||!Array.isArray(scope.events)||scope.events.length<1||scope.events.length>25)throw invalid();
+ if(Object.keys(scope).some(k=>k!=="centerId"&&k!=="events"&&k!=="expectedActorId")||typeof scope.centerId!=="string"||!isCanonicalId(scope.centerId)||typeof scope.expectedActorId!=="string"||!isCanonicalId(scope.expectedActorId)||!Array.isArray(scope.events)||scope.events.length<1||scope.events.length>25)throw invalid();
  const seen=new Set<string>();
  const events=scope.events.map((value):TosIntentEvent=>{
   const row=record(value);
@@ -50,13 +50,14 @@ export function parseTosActionIntents(input:unknown):{centerId:string;events:Tos
   const action=row.action as Action;
   return {id:eventId,attemptId,action,module:actions[action],at:row.at,outcome,reason:failure?row.reason as string:null};
  });
- return {centerId:scope.centerId,events};
+ return {centerId:scope.centerId,expectedActorId:scope.expectedActorId,events};
 }
 
 /** Authorization of the observation does not authorize its action. Only the canonical current Staff-Center link may write. */
 export async function appendTosActionIntents(db:D1Database,principal:AccessPrincipal,input:unknown,requestId:string,now=new Date().toISOString()){
  if(!principal.staffMemberId||principal.externalProvider==="support")throw denied();
- const {centerId,events}=parseTosActionIntents(input);
+ const {centerId,expectedActorId,events}=parseTosActionIntents(input);
+ if(expectedActorId!==principal.userId)throw denied();
  const authorized=await db.prepare(`SELECT 1 present FROM access_users u
   JOIN access_role_assignments a ON a.user_id=u.id JOIN access_roles r ON r.id=a.role_id JOIN centers c ON c.id=a.scope_id
   WHERE u.id=? AND u.staff_member_id=? AND u.status='active' AND a.scope_type='CENTER'

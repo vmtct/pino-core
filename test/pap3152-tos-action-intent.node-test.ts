@@ -13,7 +13,7 @@ const principal:AccessPrincipal={userId:parseCanonicalId<"access_user">(id(2)),s
 const pending={id:event(1),action:"STAFF_CHECK_IN",outcome:"PENDING",at};
 const blocked={id:event(2),action:"STAFF_CHECK_IN",outcome:"BLOCKED",reason:"NO_ACTIVE_ASSIGNMENT",at};
 const terminal={id:event(3),attemptId:event(1),action:"STAFF_CHECK_IN",outcome:"SUCCESS",at};
-const input=(events:unknown[],centerId=center)=>({centerId,events});
+const input=(events:unknown[],centerId=center)=>({centerId,expectedActorId:principal.userId,events});
 function fixture(){
  const sql=new DatabaseSync(":memory:");
  sql.exec(`PRAGMA foreign_keys=ON;CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);
@@ -35,13 +35,13 @@ function fixture(){
  const rows=()=>sql.prepare("SELECT * FROM tos_action_intent_events ORDER BY event_id").all();
  return{db,sql,rows};
 }
-test("strict wire observation rejects payload, fake actor, unknown action/reason, malformed timestamp and oversize",()=>{
+void test("strict wire observation rejects payload, fake actor, unknown action/reason, malformed timestamp and oversize",()=>{
  assert.deepEqual(parseTosActionIntents(input([pending,blocked])).events.map(x=>[x.module,x.attemptId,x.reason]),[["SHIFT",event(1),null],["SHIFT",event(2),"NO_ACTIVE_ASSIGNMENT"]]);
  for(const row of [{...pending,actorId:"spoof"},{...pending,action:"USER_EMAIL"},{...blocked,reason:"raw user name"},{...pending,at:"2026-02-31T00:00:00.000Z"},{...terminal,attemptId:event(3)},{...pending,reason:"NO_ACTIVE_ASSIGNMENT"}])assert.throws(()=>parseTosActionIntents(input([row])),/Invalid TOS action/);
  assert.throws(()=>parseTosActionIntents(input([pending,pending])),/Invalid TOS action/);
  assert.throws(()=>parseTosActionIntents(input(Array.from({length:26},(_,n)=>({...pending,id:event(n+1)})))),/Invalid TOS action/);
 });
-test("observations store actor and Center from verified scope and exact replay is idempotent",async()=>{
+void test("observations store actor and Center from verified scope and exact replay is idempotent",async()=>{
  const{db,sql,rows}=fixture();
  try{
   assert.deepEqual(await appendTosActionIntents(db,principal,input([pending,blocked]),"request-1",at),{data:{acceptedIds:[event(1),event(2)]}});
@@ -50,16 +50,17 @@ test("observations store actor and Center from verified scope and exact replay i
   assert.equal(rows()[0]!.request_id,"request-1");assert.equal(rows()[1]!.reason_code,"NO_ACTIVE_ASSIGNMENT");
  }finally{sql.close()}
 });
-test("foreign Center, unauthorized Staff and support sessions never write",async()=>{
+void test("foreign Center, unauthorized Staff and support sessions never write",async()=>{
  const{db,sql,rows}=fixture();
  try{
   await assert.rejects(appendTosActionIntents(db,principal,input([pending],id(4)),"r",at),{httpStatus:403});
+  await assert.rejects(appendTosActionIntents(db,principal,{...input([pending]),expectedActorId:id(9)},"r",at),{httpStatus:403});
   await assert.rejects(appendTosActionIntents(db,{...principal,externalProvider:"support"},input([pending]),"r",at),{httpStatus:403});
   await assert.rejects(appendTosActionIntents(db,{...principal,staffMemberId:null},input([pending]),"r",at),{httpStatus:403});
   assert.equal(rows().length,0);
  }finally{sql.close()}
 });
-test("conflicting replay aborts whole batch without replacing an existing observation",async()=>{
+void test("conflicting replay aborts whole batch without replacing an existing observation",async()=>{
  const{db,sql,rows}=fixture();
  try{
   await appendTosActionIntents(db,principal,input([pending]),"r",at);
@@ -67,7 +68,7 @@ test("conflicting replay aborts whole batch without replacing an existing observ
   assert.equal(rows().length,1);assert.equal(rows()[0]!.action_code,"STAFF_CHECK_IN");
  }finally{sql.close()}
 });
-test("reported terminal outcome requires same pending attempt, is idempotent and cannot be replaced",async()=>{
+void test("reported terminal outcome requires same pending attempt, is idempotent and cannot be replaced",async()=>{
  const{db,sql,rows}=fixture();
  try{
   await assert.rejects(appendTosActionIntents(db,principal,input([terminal]),"r",at),{httpStatus:409});
