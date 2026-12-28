@@ -109,6 +109,8 @@ const trainingSelf=bind('workforce','academy','9b35a67fd7c6862c23d9132829daf6445
 trainingSelf('training/academy',['centerId!','code'],'PTS module summaries or saved step and current exam, no keys');
 trainingSelf('training/academy',['centerId!','code!','version!','action!','rev','choice','index','examId','slideId','text','Idempotency-Key!'],'Saved learning state or feedback receipt','TOS + active Center membership + workforce.training.view_self + workforce.training.progress_self','POST');
 bind('workforce','workforce-training-transport','3351d0194f9b1655543f5d9924f6e84b221deab2','BO + workforce.training.view at Center')('academy/feedback',['centerId!','offset'],'Feedback page without staff identity for BO export to PTS');
+const actionIntent=bind('workforce','tos-action-intent-transport','afe0c7a3332fdaad3e6f33470519a52b89b0e038','TOS authorized Staff, current active Center membership, no support actor; Staging only; observation does not grant business action authority');
+actionIntent('action-intents',['centerId UUIDv7!','expectedActorId UUIDv7 bound to verified Staff!','events 1..25!','client event UUIDv4, attemptId for terminal, allowlisted action/outcome/reason, ISO client timestamp'],'Exact acceptedIds; immutable client observations, no authoritative domain success','TOS Staff + exact current Center membership, no support','POST');
 const args=process.argv.slice(2);
 const query=args.filter(x=>x!=='--check').join(' ').toLowerCase();
 const matches=x=>JSON.stringify(x).toLowerCase().includes(query);
