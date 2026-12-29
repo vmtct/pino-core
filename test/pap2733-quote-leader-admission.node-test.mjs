@@ -1,9 +1,62 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {QuoteLeaderAdmission,QUOTE_TOS_DRAFT_PERMISSIONS,quoteLeaderWriteFence} from '../src/modules/workforce/application/quote-leader-admission.ts';
 import {QuoteRecipientAdmission,quoteRecipientWriteFence} from '../src/modules/identity/application/quote-recipient-admission.ts';
 import {QUOTE_DRAFT_PERMISSION_COMMIT_PREDICATE} from '../src/modules/access-control/application/quote-draft-commit-fence.ts';
+// Synthetic executable command contract only; never imported by the serving application.
+const candidateSchema=[
+ 'ALTER TABLE quotes ADD COLUMN center_id TEXT;',
+ 'ALTER TABLE quotes ADD COLUMN creator_actor_id TEXT;',
+ 'ALTER TABLE quotes ADD COLUMN creator_session_id TEXT;',
+ 'ALTER TABLE quotes ADD COLUMN last_actor_id TEXT;',
+ 'ALTER TABLE quotes ADD COLUMN last_session_id TEXT;',
+ 'ALTER TABLE quotes ADD COLUMN last_responsibility_id TEXT;',
+ 'ALTER TABLE quotes ADD COLUMN recipient_json TEXT;',
+ 'CREATE TRIGGER candidate_scope_immutable BEFORE UPDATE ON quotes WHEN OLD.center_id IS NOT NEW.center_id OR OLD.creator_actor_id IS NOT NEW.creator_actor_id OR OLD.creator_session_id IS NOT NEW.creator_session_id BEGIN SELECT RAISE(ABORT,\'immutable origin\'); END;',
+ 'CREATE TRIGGER candidate_scoped_insert BEFORE INSERT ON quotes WHEN NEW.center_id IS NOT NULL AND (NEW.creator_actor_id IS NULL OR NEW.creator_session_id IS NULL OR NEW.last_actor_id IS NOT NEW.creator_actor_id OR NEW.last_session_id IS NOT NEW.creator_session_id OR NEW.last_responsibility_id IS NULL OR NEW.recipient_json IS NULL OR NOT json_valid(NEW.recipient_json) OR NEW.status!=\'draft\' OR NEW.revision!=1 OR NEW.event!=\'CREATE\') BEGIN SELECT RAISE(ABORT,\'invalid scoped create\'); END;',
+ 'CREATE TRIGGER candidate_scoped_update BEFORE UPDATE ON quotes WHEN OLD.center_id IS NOT NULL AND (OLD.status!=\'draft\' OR NEW.status!=\'draft\' OR OLD.locked_json IS NOT NULL OR NEW.locked_json IS NOT NULL OR NEW.event!=\'UPDATE\' OR NEW.revision!=OLD.revision+1 OR NEW.draft_version!=OLD.draft_version+1 OR NEW.last_actor_id IS NULL OR NEW.last_session_id IS NULL OR NEW.last_responsibility_id IS NULL OR NEW.recipient_json IS NULL OR NOT json_valid(NEW.recipient_json) OR json_extract(OLD.draft_json,\'$._createIntent.id\') IS NOT json_extract(NEW.draft_json,\'$._createIntent.id\') OR json_extract(OLD.draft_json,\'$._createIntent.fingerprint\') IS NOT json_extract(NEW.draft_json,\'$._createIntent.fingerprint\')) BEGIN SELECT RAISE(ABORT,\'draft only\'); END;',
+ 'CREATE UNIQUE INDEX candidate_scoped_create_intent ON quotes(json_extract(draft_json,\'$._createIntent.id\')) WHERE center_id IS NOT NULL;',
+ 'CREATE TABLE candidate_operator_audit(quote_id INTEGER NOT NULL REFERENCES quotes(id),revision INTEGER NOT NULL,center_id TEXT NOT NULL,actor_id TEXT NOT NULL,session_id TEXT NOT NULL,responsibility_id TEXT NOT NULL,event TEXT NOT NULL,PRIMARY KEY(quote_id,revision));',
+ 'CREATE TRIGGER candidate_audit_create AFTER INSERT ON quotes WHEN NEW.center_id IS NOT NULL BEGIN INSERT INTO candidate_operator_audit VALUES(NEW.id,NEW.revision,NEW.center_id,NEW.last_actor_id,NEW.last_session_id,NEW.last_responsibility_id,NEW.event); END;',
+ 'CREATE TRIGGER candidate_audit_update AFTER UPDATE ON quotes WHEN NEW.center_id IS NOT NULL BEGIN INSERT INTO candidate_operator_audit VALUES(NEW.id,NEW.revision,NEW.center_id,NEW.last_actor_id,NEW.last_session_id,NEW.last_responsibility_id,NEW.event); END;',
+ 'CREATE TRIGGER candidate_audit_immutable_update BEFORE UPDATE ON candidate_operator_audit BEGIN SELECT RAISE(ABORT,\'append only\'); END;',
+ 'CREATE TRIGGER candidate_audit_immutable_delete BEFORE DELETE ON candidate_operator_audit BEGIN SELECT RAISE(ABORT,\'append only\'); END;'
+].join('\n');
+
+const fence=(scope,recipient,at)=>{
+ const w=quoteLeaderWriteFence(scope),r=quoteRecipientWriteFence(recipient,scope.centerId,at);
+ return {sql:QUOTE_DRAFT_PERMISSION_COMMIT_PREDICATE+' AND '+w.sql+' AND '+r.sql,bindings:[scope.userId,scope.centerId,...w.bindings,...r.bindings]};
+};
+const json=(validated)=>{if(!validated||typeof validated!=='object'||Array.isArray(validated)||Object.hasOwn(validated,'_createIntent'))throw new Error('trusted canonical payload required');return JSON.stringify(validated)};
+const projection='id,revision,draft_version,status';
+const intentId="json_extract(draft_json,'$._createIntent.id')";
+const intentFp="json_extract(draft_json,'$._createIntent.fingerprint')";
+const unix=at=>Math.floor(at.getTime()/1000);
+const actor=s=>[s.userId,s.sessionId,s.responsibilityId];
+
+// The adapter is a trusted canonical IAP policy result, not raw browser input.
+// This fixture intentionally does not certify canonical prices or register a route.
+function createCandidate(db,scope,recipient,validated,key,at){
+ if(scope.action!=='create'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(key))throw new Error('invalid create');
+ const g=fence(scope,recipient,at),rec=JSON.stringify(recipient);
+ const payload=json(validated),fp=createHash('sha256').update(JSON.stringify([payload,rec])).digest('hex');
+ const draft=JSON.stringify({...validated,_createIntent:{id:key,fingerprint:fp}});
+ const row=db.prepare("INSERT INTO quotes(status,draft_json,updated_at,event,center_id,creator_actor_id,creator_session_id,last_actor_id,last_session_id,last_responsibility_id,recipient_json) SELECT 'draft',?,?,'CREATE',?,?,?,?,?,?,? WHERE "+g.sql+" AND NOT EXISTS (SELECT 1 FROM quotes WHERE "+intentId+"=?) RETURNING "+projection).get(draft,unix(at),scope.centerId,scope.userId,scope.sessionId,...actor(scope),rec,...g.bindings,key);
+ if(row)return {outcome:'created',row};
+ // Recovery uses current create admission; never reveals an ID for another actor/Center or a changed payload.
+ const recovered=db.prepare("SELECT "+projection+" FROM quotes WHERE "+intentId+"=? AND "+intentFp+"=? AND center_id=? AND creator_actor_id=? AND status='draft' AND "+g.sql).get(key,fp,scope.centerId,scope.userId,...g.bindings);
+ return recovered?{outcome:'recovered',row:recovered}:{outcome:'unavailable'};
+}
+function updateCandidate(db,scope,recipient,validated,id,revision,at){
+ if(scope.action!=='update'||!Number.isSafeInteger(id)||id<1||!Number.isSafeInteger(revision)||revision<1)throw new Error('invalid update');
+ const g=fence(scope,recipient,at);
+ const row=db.prepare("UPDATE quotes SET draft_json=json_set(?,'$._createIntent',json_extract(draft_json,'$._createIntent')),draft_version=draft_version+1,revision=revision+1,event='UPDATE',updated_at=?,last_actor_id=?,last_session_id=?,last_responsibility_id=?,recipient_json=? WHERE id=? AND revision=? AND center_id=? AND status='draft' AND locked_json IS NULL AND "+g.sql+" RETURNING "+projection).get(json(validated),unix(at),...actor(scope),JSON.stringify(recipient),id,revision,scope.centerId,...g.bindings);
+ return row?{outcome:'updated',row}:{outcome:'unavailable'};
+}
+
 const id=n=>('01800000-0000-7000-8000-'+String(n).padStart(12,'0'));
 const schema=`CREATE TABLE access_users(id TEXT,staff_member_id TEXT,status TEXT);
 CREATE TABLE workforce_staff_members(id TEXT,status TEXT);
@@ -92,7 +145,7 @@ test('one synthetic quote write composes current action ACL, exact active leader
   f.exec("INSERT INTO access_roles VALUES('pa','pa','system','active')");
   f.exec("INSERT INTO access_role_permissions VALUES('pa','quote')");
   const clock=()=>new Date('2026-12-29T00:00:00.000Z');
-  const commands=[];
+  const commands=[],admissions=[];
   for(const o of [0,20]){
    const actor=f.principal(o),c=id(3+o),parent=id(11+o),learner=id(12+o);
    f.exec("INSERT INTO access_role_assignments VALUES(?,'pa','CENTER',?,'active','2000-01-01T00:00:00.000Z',NULL)",actor.userId,c);
@@ -104,17 +157,60 @@ test('one synthetic quote write composes current action ACL, exact active leader
    const recipientDb={prepare:q=>({bind:(...args)=>({first:async()=>f.sql.prepare(q).get(...args)??null})})};
    const recipient=await new QuoteRecipientAdmission(recipientDb,f.service,clock).resolve(actor,c,{mode:'EXISTING_PARENT_EXISTING_LEARNER',parentId:parent,learnerId:learner});
    const rf=quoteRecipientWriteFence(recipient,c,clock());
+   admissions.push({scope,recipient,update:await f.service.require(actor,'update',c)});
    commands.push(key=>f.exec('INSERT INTO synthetic_quote_intents SELECT ?,? WHERE '+QUOTE_DRAFT_PERMISSION_COMMIT_PREDICATE+' AND '+wf.sql+' AND '+rf.sql,key,c,actor.userId,c,...wf.bindings,...rf.bindings).changes);
   }
+  // Exercise the exact IAP schema with candidate attribution columns, not a second quote table.
+  f.sql.exec(readFileSync(new URL('./fixtures/pap2733-quote-continuity/legacy.sql',import.meta.url),'utf8'));
+  const legacy=f.sql.prepare("INSERT INTO quotes(status,draft_json,updated_at,event) VALUES('draft','{}',1,'CREATE') RETURNING id").get();
+  f.sql.exec(candidateSchema);
+  const a=admissions[0],b=admissions[1], at=clock(), payload={policyFixture:'canonical-adapter-output'};
+  const key='a1234567-1234-4234-8234-123456789abc';
+  const ckey='b1234567-1234-4234-8234-123456789abc';
+  const make=(x,k=key,p=payload)=>createCandidate(f.sql,x.scope,x.recipient,p,k,at);
+  const edit=(x,record,revision=1)=>updateCandidate(f.sql,x.update,x.recipient,{policyFixture:'changed'},record,revision,at);
+  const result=make(a);
+  assert.equal(result.outcome,'created');assert.equal(result.row.id,legacy.id+1);
+  assert.deepEqual(make(a),{outcome:'recovered',row:result.row});
+  assert.equal(make(a,key,{policyFixture:'different'}).outcome,'unavailable');
+  assert.equal(make(b).outcome,'unavailable');
+  assert.equal(edit(b,result.row.id).outcome,'unavailable');
+  assert.equal(edit(a,legacy.id).outcome,'unavailable');
+  const editResult=edit(a,result.row.id);
+  assert.equal(editResult.outcome,'updated');assert.equal(editResult.row.revision,2);
+  assert.equal(edit(a,result.row.id).outcome,'unavailable');
+  assert.equal(make(a).row.revision,2);
+  const bresult=make(b,ckey);assert.equal(bresult.outcome,'created');
+  assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM quotes').get().n,3);
+  assert.deepEqual(f.sql.prepare('SELECT actor_id,session_id,event FROM candidate_operator_audit WHERE quote_id=? ORDER BY revision').all(result.row.id).map(r=>[r.actor_id,r.session_id,r.event]),[[a.scope.userId,a.scope.sessionId,'CREATE'],[a.scope.userId,a.scope.sessionId,'UPDATE']]);
+  assert.throws(()=>f.sql.prepare('UPDATE candidate_operator_audit SET event=\'FORGED\'').run(),/append only/);
+  assert.throws(()=>f.sql.prepare('UPDATE quotes SET center_id=?,revision=revision+1,draft_version=draft_version+1 WHERE id=?').run(b.scope.centerId,result.row.id),/immutable origin/);
+  assert.throws(()=>f.sql.prepare("UPDATE quotes SET status='archived',event='ARCHIVE',revision=3 WHERE id=?").run(result.row.id),/draft only/);
+
   assert.equal(commands[0]('valid-a'),1);assert.equal(commands[1]('valid-b'),1);
   f.exec("UPDATE access_role_assignments SET status='revoked' WHERE user_id=?",id(1));
-  assert.equal(commands[0]('revoked'),0);assert.equal(commands[1]('disjoint'),1);
+  assert.equal(commands[0]('revoked'),0);assert.equal(edit(a,result.row.id,2).outcome,'unavailable');assert.equal(make(a).outcome,'unavailable');assert.equal(commands[1]('disjoint'),1);
   f.exec("UPDATE access_role_assignments SET status='active' WHERE user_id=?",id(1));
   f.exec("UPDATE guardian_relationships SET status='INACTIVE' WHERE parent_user_id=?",id(11));
-  assert.equal(commands[0]('guardian-revoked'),0);
+  assert.equal(commands[0]('guardian-revoked'),0);assert.equal(edit(a,result.row.id,2).outcome,'unavailable');
   f.exec("UPDATE guardian_relationships SET status='ACTIVE' WHERE parent_user_id=?",id(11));
   f.exec("UPDATE workforce_timekeeping_sessions SET status='CLOSED' WHERE id=?",id(4));
-  assert.equal(commands[0]('checkout'),0);
+  assert.equal(commands[0]('checkout'),0);assert.equal(edit(a,result.row.id,2).outcome,'unavailable');assert.equal(make(a).outcome,'unavailable');assert.equal(f.sql.prepare('SELECT revision FROM quotes WHERE id=?').get(result.row.id).revision,2);
+  // A different active shift lead in the same Center can take over the draft, without changing origin.
+  const nextActor=f.principal(40);
+  f.exec("INSERT INTO access_users VALUES(?,?,'active')",nextActor.userId,nextActor.staffMemberId);
+  f.exec("INSERT INTO workforce_staff_members VALUES(?,'active')",nextActor.staffMemberId);
+  f.exec("INSERT INTO workforce_timekeeping_sessions VALUES(?,?,?,?,?,'OPEN')",id(44),nextActor.staffMemberId,a.scope.centerId,id(45),a.scope.workDate);
+  f.exec("INSERT INTO workforce_shift_assignments VALUES(?,?,?,?,?,'ACTIVE')",id(45),nextActor.staffMemberId,a.scope.centerId,a.scope.workDate,id(47));
+  f.exec("INSERT INTO workforce_shift_leader_responsibilities VALUES(?,?,?,?,?,'ACTIVE')",id(46),id(45),a.scope.centerId,a.scope.workDate,id(47));
+  f.exec("INSERT INTO access_role_assignments VALUES(?,'pa','CENTER',?,'active','2000-01-01T00:00:00.000Z',NULL)",nextActor.userId,a.scope.centerId);
+  const handoff={update:await f.service.require(nextActor,'update',a.scope.centerId),recipient:a.recipient};
+  assert.equal(edit(handoff,result.row.id,2).row.revision,3);
+  const origin=f.sql.prepare('SELECT creator_actor_id,last_actor_id,last_session_id FROM quotes WHERE id=?').get(result.row.id);
+  assert.equal(origin.creator_actor_id,a.scope.userId);assert.equal(origin.last_actor_id,nextActor.userId);assert.equal(origin.last_session_id,id(44));
+  assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM candidate_operator_audit WHERE quote_id=?').get(result.row.id).n,3);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM quote_audit WHERE quote_id=?').get(result.row.id).n,3);
+
   assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM synthetic_quote_intents').get().n,3);
  }finally{f.close()}
 });
