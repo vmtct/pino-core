@@ -2252,3 +2252,17 @@ test("PAP-3152 admits only exact 0253 action intent audit migration after exact 
   assert.throws(() => run({...sources, "0254_extra.sql": "CREATE TABLE extra(id);"}, applied), /PAP-3152/);
   assert.throws(() => run(sources, []), /PAP-3152/);
 });
+
+test("PAP-3142 admits only exact 0254 Companion V2 migration after exact 0253", () => {
+  const names = ["0253_tos_action_intent_events.sql", "0254_companion_catalog_v2.sql"];
+  const sources = Object.fromEntries(names.map(file =>
+    [file, readFileSync(new URL("../migrations/" + file, import.meta.url), "utf8")]));
+  const applied = names.slice(0, 1);
+  assert.deepEqual(run(sources, applied).pending, [names[1]]);
+  assert.equal(run(sources, names, "after").result, "PASS");
+  for (const file of names) {
+    assert.throws(() => run({...sources, [file]: sources[file] + "-- drift"}, applied), /PAP-3142/);
+  }
+  assert.throws(() => run({...sources, "0255_extra.sql": "CREATE TABLE extra(id);"}, applied), /PAP-3142/);
+  assert.throws(() => run(sources, []), /PAP-3152/);
+});
