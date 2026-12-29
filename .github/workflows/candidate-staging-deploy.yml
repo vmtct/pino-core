@@ -1,11 +1,13 @@
 name: Staging CD
 
-# PAP-1026: exactly one automatic Core staging release lane. Production remains manual.
+# PAP-3159: Core CD pauses daily 17:00-21:00 ICT; 21:00 catch-up; explicit Founder manual anytime.
 on:
   workflow_run:
     workflows: ["CI"]
     types: [completed]
     branches: [main]
+  schedule:
+    - cron: '0 14 * * *'
   workflow_dispatch:
 
 permissions:
@@ -21,14 +23,23 @@ env:
   CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
   CORE_STAGING_WORKER: pino-core-staging
   CORE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  SCHEDULE_CRON: ${{ github.event.schedule }}
+  TRIGGERING_ACTOR: ${{ github.triggering_actor }}
 
 jobs:
   release:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main')
+      github.repository == 'vmtct/pino-core' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' ||
+       (github.event_name == 'workflow_dispatch' && github.actor == 'vmtct' && github.triggering_actor == 'vmtct') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        !contains(github.event.workflow_run.updated_at, 'T10:') &&
+        !contains(github.event.workflow_run.updated_at, 'T11:') &&
+        !contains(github.event.workflow_run.updated_at, 'T12:') &&
+        !contains(github.event.workflow_run.updated_at, 'T13:')))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # This one serialized release holds the D1 writer lock at workflow level
@@ -47,6 +58,11 @@ jobs:
         with:
           node-version: 24.19.0
           cache: npm
+      - name: Admit nightly window or Founder manual CD
+        env:
+          SCHEDULE_CRON: ${{ github.event.schedule }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: node scripts/nightly-staging-admission.mjs
       - run: npm ci
       - name: Verify immutable main, exact CI and staging-only bindings
         env:
@@ -108,6 +124,8 @@ jobs:
           set -euo pipefail
           umask 077
           node scripts/pap2524-qa-secret.mjs
+      - name: Recheck blackout before Core D1 mutation
+        run: node scripts/nightly-staging-admission.mjs
       - name: Prepare D1 Time Travel recovery and apply safe Staging migrations
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
@@ -147,7 +165,9 @@ jobs:
 
           pending="$(jq -r '.pending | length' migration-before.json)"
           if [ "$pending" -gt 0 ]; then
+            node scripts/nightly-staging-admission.mjs
             npx wrangler d1 migrations apply pino-core-staging --env staging --remote
+            echo "CORE_CD_MUTATION_STARTED=1" >> "$GITHUB_ENV"
           fi
           db "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" > ledger-after.json
           node scripts/staging-cd-guard.mjs after ledger-after.json migrations migration-after.json
@@ -201,6 +221,9 @@ jobs:
           if [[ "$LESSON_QA_ENABLED" == "1" ]]; then
             test -s "$lesson_file"
             lesson_args=(--secrets-file "$lesson_file" --var LESSON_M2_RUNTIME:qa-private)
+          fi
+          if [ "${CORE_CD_MUTATION_STARTED:-0}" != 1 ]; then
+            node scripts/nightly-staging-admission.mjs
           fi
           npx wrangler deploy --env staging "${lesson_args[@]}" --tag "staging-${short_sha}" --message "$message" --outdir "$RUNNER_TEMP/core-staging-output" | tee staging-deploy-output.log
           deployed="$(node scripts/core-staging-deployment-attestation.mjs staging-deploy-output.log "$PREVIOUS_VERSION" "$message" "staging-${short_sha}")"
