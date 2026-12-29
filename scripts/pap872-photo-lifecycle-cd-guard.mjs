@@ -68,6 +68,7 @@ export function assertPhotoLifecycleCdPre({config,previousVersionId,coreEvidence
 }
 export function assertPhotoLifecycleCdPost({config,coreEvidence,versionId,sourceSha,runId,migrationEvidence}){
  assert.ok(sha.test(sourceSha??"")&&run.test(runId??""),"Invalid exact deployment identity");
+ assert.ok(!coreEvidence?.rollback,"Rollback proof is preflight only");
  const to=readPhotoLifecycleSource(config),actual=readServing(coreEvidence,versionId);
  assert.equal(actual.annotation,"staging sha="+sourceSha+" run="+runId,"Lifecycle serving provenance drift");
  assert.equal(actual.mode,to,"Lifecycle serving mode drift");
