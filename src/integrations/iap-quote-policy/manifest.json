@@ -1,0 +1,14 @@
+{
+  "sourceRepo": "vmtct/pino-founder",
+  "sourceRevision": "793289687904e539ed8661c9b71f72eb2dac722c",
+  "qualificationRevision": "485bf41abf8b48d739b6da6cb2d736b1a9c137e8",
+  "sourcePath": "apps/quote-online/canon",
+  "files": {
+    "quote-manager.mjs": "87089f11e3f6ada7a6e092cba04940a30edcc41cc4469dd43fe8000edc941811",
+    "family-catalogue.mjs": "abf6f7df547dc49e06fcbf346d7020a544b46adf7918ff737b29e8d8622e55e7",
+    "family-policy.mjs": "9a869d21f643b42ec7937b75fe64607d73c11d8d9ebdad3e19295cfa6b60d0b4",
+    "commercial-policy.mjs": "03f178c49e0a7a9d3eb89204a2c9b20dd6bb529a421bf1089f9917a73bdc578a",
+    "payment-policy.js": "e2c8e8d49a40cea8fef3df7f87867efaa0486973f960a24c103d3fa548f28be0",
+    "course-schedule.js": "8b0abe6a4647967de0c4a007df6cbd573e3d030f24f944f6cb4f8e5406192637"
+  }
+}

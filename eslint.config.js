@@ -42,7 +42,21 @@ export default tseslint.config(
     },
   },
   {
-    files: ["**/*.ts"],
+    // Immutable upstream IAP JavaScript is outside the TS project, but still linted.
+    files: ["src/integrations/iap-quote-policy/canon/*.mjs", "src/integrations/iap-quote-policy/canon/*.js"],
+    extends: [tseslint.configs.disableTypeChecked],
+    rules: { ...tseslint.configs.disableTypeChecked.rules },
+    languageOptions: { parserOptions: { project: false, projectService: false } },
+  },
+  {
+    // Upstream quote name validation deliberately rejects control characters.
+    // Preserve the source hash; only this immutable file gets the rule exception.
+    files: ["src/integrations/iap-quote-policy/canon/quote-manager.mjs"],
+    rules: {"no-control-regex": "off"},
+    languageOptions: {globals: {structuredClone: "readonly"}},
+  },
+  {
+    files: ["**/*.ts", "src/integrations/iap-quote-policy/canon/*.d.mts"],
     languageOptions: {
       parserOptions: {
         projectService: true,

@@ -29,3 +29,10 @@ Existing Founder canonical source: 793289687904e539ed8661c9b71f72eb2dac722c; qua
 2. Actual trusted versioned adapter; approved TOS-only explicit Center grants and role defaults, exact transport and migration plan. Verify against real D1 synthetic two-Center fixtures and authenticated staff, checkout/revocation, CAS/recovery, historical link and retention continuity.
 3. Separate M2B issuance/delivery policy, including channel, explicit confirmation and receipt semantics. Generating a link never claims actual delivery. Only after authorization and commercial evidence.
 4. M1B Trưởng Ca remains tied to verified Core supplier admission and authenticated Staging acceptance. No deploy while supplier requalification fails.
+
+## Isolated adapter evidence (2026-12-29)
+
+- Exact six source files are hash-pinned in src/integrations/iap-quote-policy/manifest.json; no independent pricing formula. The narrow ESLint exception preserves the original intentional control-character sanitizer; all other checks remain enabled. Typechecked wrapper and declarations are separate.
+- 44/44 targeted Node/Workerd tests, targeted lint and tsc --noEmit PASS. The server-created evaluation date is omitted from intent fingerprint, preserving recovery across ICT midnight while other changes fail closed.
+- This adapter is deliberately unmounted. It rejects more than one learner until every learner has authoritative identity, relationship and Center fences. AC is a qualified synthetic validation only; PH/LP/LP_PLUS/myTime remain consultation, no price, no issuance. Independent recipient requires myTime. Identity binding must come from Core; no fabricated data.
+- Native wizard currently lacks authoritative path, course position and first due date. Gate 1A review of compact input and multi-learner identity selection is required; no client defaults for existing learner/prospect. Next: verified identity binding, per-learner atomic scope, registered ACL/transport, Staging synthetic migration and E2E. Do not activate commercial delivery or change Founder legacy writer.

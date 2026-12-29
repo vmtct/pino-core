@@ -52,7 +52,9 @@ function canonical(value:Json):string {
   return invalid();
 }
 async function fingerprint(draft:CanonicalQuoteDraft,recipient:Recipient):Promise<string>{
-  const bytes=new TextEncoder().encode(canonical({policyVersion:draft.policyVersion,payload:draft.payload,recipient:{...recipient}}));
+  // IAP asOf is a server-derived evaluation date, not part of the operator's intent.
+  const payload:Json=object(draft.payload)?Object.fromEntries(Object.entries(draft.payload).filter(([key])=>key!=="asOf")):draft.payload;
+  const bytes=new TextEncoder().encode(canonical({policyVersion:draft.policyVersion,payload,recipient:{...recipient}}));
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
 }
 /** Approved M2A application orchestration; not route registration or deployed ACL. */

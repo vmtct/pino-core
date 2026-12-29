@@ -1,1 +1,4 @@
 migrations/*.sql text eol=lf
+
+src/integrations/iap-quote-policy/canon/*.mjs -text
+src/integrations/iap-quote-policy/canon/*.js -text
