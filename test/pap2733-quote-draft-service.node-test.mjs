@@ -30,3 +30,61 @@ test('list/read and update enforce scoped repository and revision contract',asyn
 test('forged request fields and price injection never reach repository',async()=>{const f=fixture(),s=f.service,c=uuid(6);await assert.rejects(s.create(f.principal,c,{...input,actorId:uuid(9)}));await assert.rejects(s.create(f.principal,c,{...input,draft:{total:1}}));await assert.rejects(s.create(f.principal,uuid(9),input));assert.equal(f.rows.size,0);assert.equal(f.calls.filter(x=>x[0]==='create').length,0)});
 
 test('recovery survives server evaluation date rollover without creating another draft',async()=>{const f=fixture(),s=f.service,c=uuid(6),first=await s.create(f.principal,c,input);f.setAsOf('2026-12-30');const again=await s.recover(f.principal,c,input);assert.equal(first.row.id,again.row.id);assert.equal(f.rows.size,1)});
+
+import {dispatchQuoteDraftCandidate,QUOTE_DRAFT_CANDIDATE_PREFIX} from '../src/transport/tos/quote-draft-transport-candidate.ts';
+function transportFixture(){
+ const f=fixture(),principal={...f.principal,staffMemberId:uuid(2),externalSubject:'synthetic-subject',externalProvider:'staff_pin',email:'fixture@example.test'};
+ const context={environment:'development',requestId:uuid(20),actor:{actorType:'user',actorId:principal.userId,subject:principal.externalSubject}};
+ const scope={surface:'TOS',centerId:uuid(6),mode:'development'};
+ const dispatch=(method,suffix='',body,changes={})=>dispatchQuoteDraftCandidate(f.service,changes.context??context,changes.principal??principal,changes.scope??scope,{method,path:QUOTE_DRAFT_CANDIDATE_PREFIX+suffix,...(body===undefined?{}:{body}),...changes.request});
+ return {...f,principal,context,scope,dispatch};
+}
+test('unmounted transport candidate forwards only trusted Center and subject, with create/recover/list/detail/CAS',async()=>{
+ const f=transportFixture(),first=await f.dispatch('POST','',input);
+ assert.equal(first.status,201);const id=first.body.data.row.id;
+ assert.equal((await f.dispatch('POST','',input)).status,200);
+ assert.equal((await f.dispatch('POST','/recover',input)).body.data.row.id,id);
+ assert.equal((await f.dispatch('GET','',{limit:'1'})).body.data.length,1);
+ assert.equal((await f.dispatch('GET','/'+id)).body.data.id,id);
+ assert.equal((await f.dispatch('PATCH','/'+id,{expectedRevision:1,recipient,draft:input.draft})).body.data.row.revision,2);
+ await assert.rejects(f.dispatch('PATCH','/'+id,{expectedRevision:1,recipient,draft:input.draft}),e=>e.httpStatus===409);
+ assert.equal(f.rows.size,1);
+ assert.ok(f.calls.filter(x=>x[0]==='admit').every(x=>x[2]===f.scope.centerId));
+});
+test('candidate admits equivalent synthetic Centers and never reveals foreign draft',async()=>{
+ const f=transportFixture(),a=(await f.dispatch('POST','',input)).body.data.row.id;
+ const other={scope:{...f.scope,centerId:uuid(7)}};
+ assert.deepEqual((await f.dispatch('GET','',undefined,other)).body.data,[]);
+ await assert.rejects(f.dispatch('GET','/'+a,undefined,other),e=>e.httpStatus===409);
+ const b=await f.dispatch('POST','',{...input,intentId:'12345678-1234-4234-8234-123456789abd'},other);
+ assert.equal(b.status,201);assert.notEqual(b.body.data.row.id,a);
+});
+test('candidate rejects caller authority, unknown actions, malformed query and duplicate intent channel before service',async()=>{
+ const f=transportFixture();
+ for(const [method,suffix,body,changes] of [
+  ['POST','',{...input,centerId:uuid(7)}],['POST','',{...input,actorId:uuid(8)}],
+  ['POST','',{...input,sessionId:uuid(8)}],['POST','/issue',input],['POST','/send',input],
+  ['DELETE','/'+uuid(8)],['GET','/bad-id'],['GET','',{limit:0}],['GET','',{limit:101}],
+  ['GET','',{centerId:uuid(7)}],['GET','/'+uuid(8),{actorId:uuid(8)}],
+  ['POST','',input,{request:{idempotencyKey:'duplicate'}}]
+ ])await assert.rejects(f.dispatch(method,suffix,body,changes),e=>e.httpStatus===400);
+ assert.equal(f.calls.length,0);
+ assert.equal(await f.dispatch('GET','',undefined,{request:{path:'acquisition/unrelated'}}),null);
+});
+test('candidate fails closed for Production, wrong surface, forged subject, support and missing staff',async()=>{
+ const f=transportFixture();
+ for(const changes of [
+  {context:{...f.context,environment:'production'}},
+  {context:{...f.context,environment:'staging'}},
+  {scope:{...f.scope,surface:'BO'}},{scope:{...f.scope,centerId:'bad'}},
+  {context:{...f.context,actor:undefined}},
+  {context:{...f.context,actor:{...f.context.actor,actorId:uuid(9)}}},
+  {context:{...f.context,actor:{...f.context.actor,subject:'other'}}},
+  {context:{...f.context,actor:{...f.context.actor,support:{mode:'ACT'}}}},
+  {principal:{...f.principal,externalProvider:'support'}},
+  {principal:{...f.principal,staffMemberId:null}}
+ ])await assert.rejects(f.dispatch('POST','',input,changes),e=>e.httpStatus===403);
+ assert.equal(f.calls.length,0);
+ const staging={context:{...f.context,environment:'staging'},scope:{...f.scope,mode:'staging'}};
+ assert.equal((await f.dispatch('GET','',undefined,staging)).status,200);
+});

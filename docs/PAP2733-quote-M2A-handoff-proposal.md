@@ -48,3 +48,16 @@ Existing Founder canonical source: 793289687904e539ed8661c9b71f72eb2dac722c; qua
 - 46/46 targeted Node/Workerd assertions PASS, including family create/read/recover, invalid member count/case, duplicate IDs, cross-Center relationships and second member guardian revocation across operations. Targeted lint and typecheck PASS; no migration, transport registration, ACL grants or deployment.
 - Mixed/non-AC families remain consultation-only; AC synthetic canonical package validation does not expose an authoritative price or payment schedule. Existing AC learner selection fails closed without authoritative academic program/path/position. No verified mapping from current Core academic IDs to IAP J01/J02 course labels was found in the inspected source; do not infer from names or product-plan cadence. Versioned academic crosswalk, commercial source readiness, explicit grant and actual migration/transport remain admission gates.
 - Runtime Team PR #1969 remains fixture-only and is held before merge under P2.
+## Unmounted draft transport candidate (2026-12-29)
+
+The approved M2A handoff in docs/features/approved/personalized-online-quote-m2a-handoff.md supersedes the earlier proposal-only status above for bounded implementation, not activation. Candidate src/transport/tos/quote-draft-transport-candidate.ts is deliberately not imported by a serving dispatcher. The route fragments below are a proposed internal TOS contract, not a registered or available HTTP endpoint. Trusted service-to-service adapter must verify principal, actor, surface and selected Center independently of browser payload before passing scope. Actual mount must update Core API Registry with verified caller/contract pins and grant/migration, and exclude Production.
+
+| Method and candidate path | Input | Output | Permission (explicit Center + active leader duty) |
+|---|---|---|---|
+| GET acquisition/quote-drafts | optional limit 1-100 | scoped draft summaries | quote.operator.view |
+| GET acquisition/quote-drafts/{canonicalId} | no fields | scoped private detail | quote.operator.view |
+| POST acquisition/quote-drafts | intentId, recipient, draft | 201 created or 200 exact recovered | quote.operator.draft.manage |
+| POST acquisition/quote-drafts/recover | same exact input | 200 recovered only | quote.operator.draft.manage |
+| PATCH acquisition/quote-drafts/{canonicalId} | expectedRevision, recipient, draft | 200 updated | quote.operator.draft.manage |
+
+No bulk, import/export, issue, send, payment, revoke or archive. No caller actor/Center/session, price or competing idempotency header. Explicit current actor/subject match, no support, TOS only, matching development/staging mode, no Production. Service revalidates current grants/duty/relationship and repository fences; candidate supplies no new grants. 9/9 service/transport Node tests PASS; exact two-Center synthetic scope, malformed/injected requests, wrong surface/actor/environment, current revision conflicts, exact recovery. Targeted lint/typecheck/diff PASS. Real D1 migration, actual service-to-service wiring and authenticated QA not yet admitted.
