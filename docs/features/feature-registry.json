@@ -2969,6 +2969,60 @@
       ],
       "featureKind": "LEGACY_SNAPSHOT",
       "scopeNote": "Historical facts-only coordination identity. Care records do not grant/block migrated source authority; Jira Job + Directives and live ownership facts govern execution."
+    },
+    {
+      "featureCode": "PLT-QUOTE",
+      "featureId": "personalized-online-quote",
+      "domain": "PLATFORM",
+      "title": "Personalized Online Quote",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "specPath": "docs/features/proposals/personalized-online-quote.md",
+      "specStatus": "PROPOSED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1_IN_PROGRESS",
+      "foundationReviewStatus": "IN_PROGRESS",
+      "foundationReviewEvidence": [
+        "docs/features/proposals/personalized-online-quote.md",
+        "docs/PAP2733-quote-admission.md"
+      ],
+      "readinessStatus": "PROPOSAL_ONLY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "center-identity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "workforce-shift-operations",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "workforce-timekeeping",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "workforce-staff-duty-lifecycle",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "mytime-guest-profile",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "recurring-learning-product-plan-billing",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "scopeNote": "PAP-2624 Personalized Online Quote / PAP-2733 Quote Staff Operator Access / PAP-3153 recipient identity; PAP-938 TOS Runtime / PAP-944 Shift Lead. Core single-authority direction approved; exact schema, mapping, price adapter, lifecycle, ACL and cutover review pending. No runtime handoff or migration."
     }
   ]
 }
