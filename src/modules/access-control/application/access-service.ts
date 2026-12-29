@@ -15,6 +15,7 @@ import type {
   AccessPrincipal,
   AccessResourceContext,
   AccessScopeType,
+  EffectiveGrant,
   StaffMemberAccessProof,
   TeamSurface,
   VerifiedAccessIdentity,
@@ -28,7 +29,7 @@ export class AccessService {
   private readonly repository: AccessRepository;
   private readonly memoizeReads: boolean;
   private readonly userStateCache = new Map<string, Promise<{ staffMemberId: string | null; status: string } | null>>();
-  private readonly effectiveGrantsCache = new Map<string, Promise<import("../domain/types").EffectiveGrant[]>>();
+  private readonly effectiveGrantsCache = new Map<string, Promise<EffectiveGrant[]>>();
 
   constructor(private readonly db: D1Database, options?: { memoizeReads?: boolean }) {
     this.repository = new AccessRepository(db);
