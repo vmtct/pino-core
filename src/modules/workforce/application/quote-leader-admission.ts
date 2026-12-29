@@ -1,4 +1,5 @@
 import type {AccessService} from "../../access-control/application/access-service";
+import {ACTIVE_STAFF_IDENTITY_COMMIT_PREDICATE} from "../../access-control/application/active-staff-identity-commit-fence";
 import type {AccessPrincipal} from "../../access-control/domain/types";
 import {DomainError} from "../../../platform/errors/domain-error";
 import {ErrorCode} from "../../../platform/errors/error-codes";
@@ -18,18 +19,18 @@ export type QuoteLeaderScope=Readonly<ScopeRow&{action:QuoteDraftAction}>;
  * This predicate is also required inside future quote storage mutations; a read
  * proof alone does not authorize a later insert/update after a shift change.
  */
-const ACTIVE_SCOPE_SQL=`SELECT u.id AS userId,m.id AS staffMemberId,s.id AS sessionId,
+const ACTIVE_SCOPE_SQL=`SELECT ? AS userId,m.id AS staffMemberId,s.id AS sessionId,
  a.id AS assignmentId,l.id AS responsibilityId,c.id AS centerId,s.work_date AS workDate
- FROM access_users u
- JOIN workforce_staff_members m ON m.id=u.staff_member_id AND m.status='active'
+ FROM workforce_staff_members m
  JOIN workforce_timekeeping_sessions s ON s.staff_member_id=m.id AND s.status='OPEN'
  JOIN centers c ON c.id=s.center_id AND c.status='active'
  JOIN workforce_shift_assignments a ON a.id=s.assignment_id AND a.status='ACTIVE'
   AND a.staff_member_id=m.id AND a.center_id=s.center_id AND a.work_date=s.work_date
  JOIN workforce_shift_leader_responsibilities l ON l.shift_assignment_id=a.id AND l.status='ACTIVE'
   AND l.center_id=a.center_id AND l.work_date=a.work_date AND l.shift_template_id=a.shift_template_id
- WHERE u.id=? AND u.status='active' AND m.id=? AND c.id=?
+ WHERE m.status='active' AND m.id=? AND c.id=? AND ${ACTIVE_STAFF_IDENTITY_COMMIT_PREDICATE}
  LIMIT 2`;
+const activeScopeBindings=(userId:string,staffMemberId:string,centerId:string):string[]=>[userId,staffMemberId,centerId,userId,staffMemberId];
 const denied=():never=>{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Quote operator scope denied",category:"forbidden",httpStatus:403});};
 const actionAllowed=(action:string):action is QuoteDraftAction=>Object.hasOwn(QUOTE_TOS_DRAFT_PERMISSIONS,action);
 const rowValid=(row:ScopeRow,principal:AccessPrincipal,centerId:string):boolean=>
@@ -47,7 +48,7 @@ export function quoteLeaderWriteFence(scope:QuoteLeaderScope):{sql:string;bindin
  if(scope.action!=="create"&&scope.action!=="update")return denied();
  return {
   sql:"(SELECT COUNT(*)=1 AND COALESCE(SUM(CASE WHEN sessionId=? AND assignmentId=? AND responsibilityId=? AND workDate=? THEN 1 ELSE 0 END),0)=1 FROM ("+ACTIVE_SCOPE_SQL+"))",
-  bindings:[scope.sessionId,scope.assignmentId,scope.responsibilityId,scope.workDate,scope.userId,scope.staffMemberId,scope.centerId],
+  bindings:[scope.sessionId,scope.assignmentId,scope.responsibilityId,scope.workDate,...activeScopeBindings(scope.userId,scope.staffMemberId,scope.centerId)],
  };
 }
 
@@ -64,12 +65,12 @@ export class QuoteLeaderAdmission {
   // The access service independently checks action and surface grants. A handoff
   // or generic timekeeping grant must never substitute for the quote permission.
   await this.access.authorize(verified,QUOTE_TOS_DRAFT_PERMISSIONS[action],resource,at);
-  const {results}=await this.db.prepare(ACTIVE_SCOPE_SQL).bind(verified.userId,verified.staffMemberId,centerId).all<ScopeRow>();
+  const {results}=await this.db.prepare(ACTIVE_SCOPE_SQL).bind(...activeScopeBindings(verified.userId,verified.staffMemberId,centerId)).all<ScopeRow>();
   const row=results[0];
   if(results.length!==1||!row||!rowValid(row,verified,centerId))return denied();
   await this.access.authorizeSurface(verified,"TOS",resource,{staffMemberId:verified.staffMemberId,active:true},at);
   // Re-read after asynchronous authorization; still not a write admission/capability token.
-  const reread=await this.db.prepare(ACTIVE_SCOPE_SQL).bind(verified.userId,verified.staffMemberId,centerId).all<ScopeRow>();
+  const reread=await this.db.prepare(ACTIVE_SCOPE_SQL).bind(...activeScopeBindings(verified.userId,verified.staffMemberId,centerId)).all<ScopeRow>();
   if(reread.results.length!==1||!reread.results[0]||!rowValid(reread.results[0],verified,centerId)||
     !Object.entries(row).every(([key,value])=>reread.results[0]![key as keyof ScopeRow]===value))return denied();
   return Object.freeze({...row,action});
