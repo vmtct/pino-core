@@ -310,6 +310,43 @@ async function exerciseWorkerdQuoteRepository(f,scopes){
   for(const c of inputs){assert.equal((await repo.create(c)).outcome,'created');assert.equal((await repo.recover(c)).id,c.id)}
   assert.equal((await repo.list(a.list,20)).length,4);assert.equal((await repo.list(b.list,20)).length,1);
   assert.equal(await repo.read(b.read,inputs[0].id),null);
+  // Exercise ordered 3-learner family using actual Workerd SQL and the same recipient admission.
+  const second=id(14),center=a.create.centerId;
+  await db.prepare("INSERT INTO student_profiles VALUES(?,'ACTIVE')").bind(second).run();
+  await db.prepare("INSERT INTO guardian_relationships VALUES(?,?,'ACTIVE','2000-01-01T00:00:00.000Z',NULL)").bind(id(11),second).run();
+  await db.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").bind(second,center).run();
+  const member=(learnerId)=>({kind:'EXISTING',learnerId});
+  const intake={kind:'NEW',learnerName:'Third Learner'};
+  const familyInput={mode:'EXISTING_PARENT_EXISTING_LEARNER',parentId:id(11),learners:[member(id(12)),member(second),intake]};
+  const admission=new QuoteRecipientAdmission(db,f.service,()=>at);
+  const admitted=await admission.resolve(f.principal(),center,familyInput);
+  assert.deepEqual(admitted,familyInput);
+  for(const malformed of [
+   {...familyInput,learners:[]},{...familyInput,learners:[...familyInput.learners,intake]},
+   {...familyInput,learners:[member(id(12)),member(id(12))]},
+   {...familyInput,learners:[intake,member(id(12))]},
+   {...familyInput,learners:[member(id(12)),{...intake,learnerId:second}]},
+   {mode:'NEW_PARENT_NEW_LEARNER',parentName:'New Parent',learners:[intake,member(second)]}
+  ])await assert.rejects(admission.resolve(f.principal(),center,malformed),e=>e.httpStatus===400);
+  await assert.rejects(admission.resolve(f.principal(),center,{...familyInput,learners:[member(id(12)),member(id(32))]}),e=>e.httpStatus===403);
+  const prospective={mode:'EXISTING_PARENT_NEW_LEARNER',parentId:id(11),learners:[intake,member(second)]};
+  assert.deepEqual(await admission.resolve(f.principal(),center,prospective,'update'),prospective);
+  const newFamily={mode:'NEW_PARENT_NEW_LEARNER',parentName:'New Parent',learners:[intake,{kind:'NEW',learnerName:'Sibling'}]};
+  assert.deepEqual(await admission.resolve(f.principal(),center,newFamily),newFamily);
+  const familyCommand=cmd(a,206,admitted);
+  assert.equal((await repo.create(familyCommand)).outcome,'created');
+  assert.equal((await repo.recover(familyCommand)).id,familyCommand.id);
+  assert.deepEqual((await repo.read(a.read,familyCommand.id)).recipient,admitted);
+  assert.equal(await repo.read(b.read,familyCommand.id),null);
+  assert.equal((await repo.list(a.list,20)).length,5);
+  await db.prepare("UPDATE guardian_relationships SET status='REVOKED' WHERE student_id=?").bind(second).run();
+  assert.equal(await repo.read(a.read,familyCommand.id),null);
+  assert.equal(await repo.recover(familyCommand),null);
+  assert.equal(await repo.update({scope:a.update,id:familyCommand.id,expectedRevision:1,recipient:a.recipient,draft,at}),null);
+  assert.equal(await repo.create(cmd(a,207,admitted)),null);
+  assert.equal((await repo.list(a.list,20)).length,4);
+  await db.prepare("UPDATE guardian_relationships SET status='ACTIVE' WHERE student_id=?").bind(second).run();
+  assert.equal((await repo.read(a.read,familyCommand.id)).id,familyCommand.id);
   const original=inputs[0],update={scope:a.update,id:original.id,expectedRevision:1,recipient:original.recipient,draft:{...draft,payload:{path:'J02'}},at};
   assert.equal((await repo.update(update)).revision,2);assert.equal(await repo.update(update),null);
   const detail=await repo.read(a.read,original.id);assert.deepEqual(detail.draft.payload,{path:"J02"});assert.deepEqual(detail.recipient,original.recipient);assert.equal("_createIntent" in detail.draft.payload,false);
@@ -321,7 +358,7 @@ async function exerciseWorkerdQuoteRepository(f,scopes){
   assert.deepEqual(await repo.list(a.list,20),[]);assert.equal(await repo.recover(inputs[1]),null);
   assert.equal((await repo.list(b.list,20)).length,1);
   const audit=await db.prepare("SELECT COUNT(*) AS n FROM candidate_operator_audit").first();
-  assert.equal(audit.n,6);
+  assert.equal(audit.n,7);
  }finally{await mf.dispose()}
 }
 
@@ -354,8 +391,16 @@ test('IAP identity binding derives only scoped labels and never fabricates renew
   assert.equal(await resolve(independent,other),null);
   const b=await binding.resolve({recipient:pair,centerId:center,at});
   assert.deepEqual(b,{parentName:'Canonical Parent',learnerName:'Canonical Learner',earlyRenewal:false,earlyRenewalDeadline:''});
-  const canonical=await new IapQuoteDraftPolicy(binding).validate({firstDue:'2026-12-30',lines:[{program:'AC',pathId:'J01',position:1,start:'',end:'',weekdays:[],courseCount:2,installments:2,benefit:'standard'}]},{recipient:pair,centerId:center,at});
+  // Existing learner path/position must come from a separate verified academic supplier; no fake default.
+  const quoteInput={firstDue:'2026-12-30',lines:[{program:'AC',pathId:'J01',position:1,start:'',end:'',weekdays:[],courseCount:2,installments:2,benefit:'standard'}]};
+  await assert.rejects(new IapQuoteDraftPolicy(binding).validate(quoteInput,{recipient:pair,centerId:center,at}),e=>e.httpStatus===409);
+  const trustedAcademic={resolve:async()=>({...b,academic:{program:'AC',pathId:'J01',position:1}})};
+  const canonical=await new IapQuoteDraftPolicy(trustedAcademic).validate(quoteInput,{recipient:pair,centerId:center,at});
   assert.equal(canonical.payload.parentName,'Canonical Parent');assert.equal(canonical.payload.learners[0].name,'Canonical Learner');
+  const multi={mode:'EXISTING_PARENT_EXISTING_LEARNER',parentId:parent,learners:[{kind:'EXISTING',learnerId:learner},{kind:'NEW',learnerName:'Sibling'}]};
+  const family=await binding.resolve({recipient:multi,centerId:center,at});
+  assert.deepEqual(family,{parentName:'Canonical Parent',learners:[{learnerName:'Canonical Learner',earlyRenewal:false,earlyRenewalDeadline:''},{learnerName:'Sibling',earlyRenewal:false,earlyRenewalDeadline:''}]});
+  assert.equal(await binding.resolve({recipient:multi,centerId:other,at}),null);
   const consultation=await new IapQuoteDraftPolicy(binding).validate({firstDue:null,lines:[{program:'MYTIME',pathId:null,position:null,start:'',end:'',weekdays:[],courseCount:null,installments:null,benefit:null}]},{recipient:independent,centerId:center,at});
   assert.deepEqual(consultation.payload,{consultationOnly:true,program:'MYTIME',parentName:null,learnerName:'Canonical Guest'});
   f.exec("INSERT INTO student_profile_identity_view VALUES(?,'ACTIVE','Duplicate Learner')",learner);

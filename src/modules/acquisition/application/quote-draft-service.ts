@@ -74,7 +74,7 @@ export class QuoteDraftService {
   }
   private async prepare(principal:AccessPrincipal,centerId:string,action:"create"|"update",input:Record<string,unknown>):Promise<QuoteDraftWrite>{
     const scope=await this.leader.require(principal,action,id(centerId));
-    const recipient=await this.recipients.resolve(principal,scope.centerId,input.recipient);
+    const recipient=await this.recipients.resolve(principal,scope.centerId,input.recipient,action);
     const at=this.clock();
     const draft=await this.policy.validate(input.draft,{recipient,centerId:scope.centerId,at});
     if(typeof draft.policyVersion!=="string"||draft.policyVersion.length===0||draft.policyVersion.length>200)return invalid();
