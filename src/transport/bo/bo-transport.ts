@@ -107,7 +107,13 @@ async function executeBoWithPrincipal(
   try {
     preflightAccessRuntime(env.DB, context);
     const path = request.path.replace(/^\/+|\/+$/g, "");
-    const access = new AccessService(env.DB, { memoizeReads: true });
+    // Enable request-scoped ACL memoization only on paths that do not rely on
+    // mid-request post-query revocation re-reads (other transports keep fresh reads).
+    const memoizeReads = path === "context"
+      || /^running-classes\/[^/]+\/(?:closing-)?checklist(?:\/capabilities)?$/.test(path)
+      || path === "ho/checklist"
+      || path.startsWith("ho/checklist/");
+    const access = new AccessService(env.DB, { memoizeReads });
     const principal = await resolve(access);
     if (path === "context") {
       if (request.resource) await access.authorizeSurface(principal, "BO", boResourceContext(request.resource));
