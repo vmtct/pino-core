@@ -414,3 +414,30 @@ test('IAP identity binding derives only scoped labels and never fabricates renew
   assert.equal(await resolve({mode:'NEW_PARENT_NEW_LEARNER',parentName:'P',learnerName:'L',intakeOnly:true}),null);
  }finally{f.close()}
 });
+
+test('isolated migration rollback preserves legacy schema, identity, sequence and audit at each stage',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  const sql=name=>readFileSync(new URL('./fixtures/pap2733-quote-continuity/'+name+'.sql',import.meta.url),'utf8');
+  db.exec(sql('legacy'));
+  db.exec("INSERT INTO quotes(status,draft_json,updated_at,event) VALUES('draft','{}',123,'CREATE')");
+  const snapshot=()=>JSON.stringify(['SELECT type,name,sql FROM sqlite_schema ORDER BY type,name','SELECT * FROM quotes','SELECT * FROM quote_audit','SELECT * FROM sqlite_sequence'].map(q=>db.prepare(q).all()));
+  const original=snapshot();
+  const steps=[sql('retention'),candidateSchema,sql('scoped-d1-extension')];
+  for(let n=1;n<=steps.length;n++){
+   db.exec('BEGIN IMMEDIATE');
+   try{
+    for(const step of steps.slice(0,n))db.exec(step);
+    assert.throws(()=>db.exec(steps[0]),/already exists/);
+   }finally{db.exec('ROLLBACK')}
+   assert.equal(snapshot(),original);
+  }
+  db.exec('BEGIN IMMEDIATE');
+  for(const step of steps)db.exec(step);
+  db.exec('COMMIT');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM quotes WHERE center_id IS NULL AND core_id IS NULL AND id=1').get().n,1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM quote_audit WHERE quote_id=1 AND revision=1').get().n,1);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ }finally{db.close()}
+});
