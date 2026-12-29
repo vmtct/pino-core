@@ -7,6 +7,8 @@ type Revision = { number: number; actor: string; time: number; action: string; c
 type State = { revisions: Revision[]; receipts: AdReceipt[] };
 type Input = Record<string, unknown>;
 const prefix = "private/pap1438/staging/";
+const MAX_VIDEO_BYTES = 20000000;
+const MAX_MEDIA_CHUNK_BYTES = 1048576;
 function invalid(): never {
   throw new DomainError({ code: ErrorCode.InvalidInput, message: "Invalid TV ad request", category: "validation", httpStatus: 400 });
 }
@@ -109,7 +111,8 @@ export class HouseAdStore {
         const outcome = body.outcome;
         if (!existing || (outcome !== "completed" && outcome !== "interrupted" && outcome !== "skipped")) invalid();
         if (existing.outcome === outcome) return {outcome};
-        if (existing.outcome !== "started" || (outcome === "completed" && now-existing.startedMs<15000)) conflict();
+        const minMs = (campaign?.media.find(m => m.id === existing.creativeId)?.seconds ?? 15) * 1000;
+        if (existing.outcome !== "started" || (outcome === "completed" && now-existing.startedMs<minMs)) conflict();
         state.receipts[state.receipts.indexOf(existing)] = {...existing,outcome};
         await this.write(state,etag);
         return {outcome};
@@ -127,6 +130,14 @@ export class HouseAdStore {
       await this.write(state,etag);
       return {outcome:"started",duplicate:false};
     }
+    if (selected.mime === "video/mp4") {
+      const obj = await this.bucket.get(this.root + selected.creativeId + ".mp4");
+      if (!obj || obj.size > MAX_VIDEO_BYTES || obj.size < 16) return {ad:null};
+      const mediaUrl = "/api/tos-learning/pinoria/tv-ads/house/media?centerId=" +
+        encodeURIComponent(centerId) + "&policyRef=" + encodeURIComponent(policyRef) +
+        "&creativeId=" + encodeURIComponent(selected.creativeId);
+      return {ad:{...selected,bytes:obj.size,mediaUrl}};
+    }
     const obj = await this.bucket.get(this.root + selected.creativeId + ".png");
     if (!obj || obj.size > 2000000) return {ad:null};
     const bytes = new Uint8Array(await obj.arrayBuffer());
@@ -134,5 +145,30 @@ export class HouseAdStore {
     let binary = "";
     for(let i=0;i<bytes.length;i+=8192) binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
     return {ad:{...selected,pngBase64:btoa(binary)}};
+  }
+  async mediaChunk(body: Input) {
+    fields(body,["creativeId","offset","length"]);
+    const creativeId = body.creativeId;
+    if (typeof creativeId !== "string" || !/^[a-f0-9]{64}$/.test(creativeId)) invalid();
+    const {head} = await this.read();
+    const campaign = head?.campaign;
+    const creative = campaign?.active === true
+      ? campaign.media.find(m => m.id === creativeId && m.approved === true && m.mime === "video/mp4")
+      : undefined;
+    if (!creative || creative.bytes > MAX_VIDEO_BYTES) {
+      throw new DomainError({ code: ErrorCode.NotFound, message: "TV ad media unavailable", category: "not_found", httpStatus: 404 });
+    }
+    const offset = integer(body.offset,0,creative.bytes - 1);
+    const requested = integer(body.length,1,MAX_MEDIA_CHUNK_BYTES);
+    const length = Math.min(requested,creative.bytes - offset);
+    const obj = await this.bucket.get(this.root + creativeId + ".mp4",{range:{offset,length}});
+    if (!obj) {
+      throw new DomainError({ code: ErrorCode.NotFound, message: "TV ad media unavailable", category: "not_found", httpStatus: 404 });
+    }
+    const full = new Uint8Array(await obj.arrayBuffer());
+    const slice = full.byteLength === length ? full : full.subarray(offset,offset + length);
+    let binary = "";
+    for(let i=0;i<slice.length;i+=8192) binary+=String.fromCharCode(...slice.subarray(i,i+8192));
+    return {creativeId,mime:"video/mp4",totalBytes:creative.bytes,offset,length:slice.length,chunkBase64:btoa(binary)};
   }
 }

@@ -97,3 +97,29 @@ test('authenticated route: publish, deliver only assigned House, interrupt, with
  assert.equal((await call(tos,'next')).ad,null);
  assert.ok(seen.includes('pinoria.tv.ads.receipt'));assert.ok(seen.includes('pinoria.tv.config.publish'));
 });
+
+test('mp4 video returns same-origin mediaUrl and serves exact byte range chunk',async()=>{
+ const bucket=new Bucket();
+ const mp4=Buffer.from('000000186674797069736f6d0000020069736f6d69736f32','hex');
+ const creativeId='a'.repeat(64);
+ const root='private/pap1438/staging/'+centerId+'/';
+ await bucket.put(root+creativeId+'.mp4',mp4);
+ const state={revisions:[{number:1,actor:'founder',time:now,action:'publish',campaign:{
+  id:'pilot',revision:1,centerId,policyRef,active:true,startMs:now-1000,endMs:now+3600000,
+  priority:5,gapMinutes:5,hourlyLimit:12,dailyLimit:20,weekdays:[0,1,2,3,4,5,6],windows:[],exclusions:[],
+  media:[{id:creativeId,mime:'video/mp4',bytes:mp4.length,seconds:14,approved:true}]
+ }}],receipts:[]};
+ await bucket.put(root+'head.json',JSON.stringify(state));
+ const st=new HouseAdStore(bucket,target);
+ const offered=(await st.playback('next',query)).ad;
+ assert.equal(offered.mime,'video/mp4');
+ assert.equal(offered.seconds,14);
+ assert.equal(offered.pngBase64,undefined);
+ assert.ok(offered.mediaUrl.includes('/api/tos-learning/pinoria/tv-ads/house/media?'));
+ const chunk=await st.mediaChunk({...query,creativeId,offset:4,length:8});
+ assert.equal(chunk.totalBytes,mp4.length);
+ assert.equal(chunk.offset,4);
+ assert.equal(chunk.length,8);
+ assert.deepEqual(Buffer.from(chunk.chunkBase64,'base64'),mp4.subarray(4,12));
+ await assert.rejects(st.mediaChunk({...query,creativeId:'b'.repeat(64),offset:0,length:8}),{httpStatus:404});
+});
