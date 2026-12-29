@@ -45,6 +45,11 @@ export class OpeningChecklistConfigurationStore{
     return {klass,assignment:assignment(a.results[0] as AssignmentRow|undefined,centerId,runningClassId),
       catalog:Object.freeze((rows.results as CatalogRow[]).map(item))};
   }
+  async assertClassScope(centerId:string,runningClassId:string):Promise<void>{
+    requireValue(isCanonicalId(centerId)&&isCanonicalId(runningClassId),"INVALID_CLASS_SCOPE");
+    const klass=await this.db.prepare(classSql).bind(runningClassId,centerId).first<ClassRow>();
+    requireValue(klass&&klass.id===runningClassId&&klass.center_id===centerId,"CHECKLIST_CLASS_SCOPE_INVALID");
+  }
   async readAssignmentConfiguration(centerId:string,runningClassId:string){
     const {assignment,catalog}=await this.readClassConfiguration(centerId,runningClassId);
     return Object.freeze({assignment,catalog:Object.freeze(catalog.filter(i=>i.status==="PUBLISHED"||assignment.itemIds.includes(i.itemId)))});
@@ -92,8 +97,8 @@ export class OpeningChecklistConfigurationStore{
     requireValue(results.every(r=>r.success)&&write?.success&&write.meta.changes===1&&read?.success&&read.results.length===1,"CHECKLIST_ITEM_WRITE_UNCONFIRMED");
     const row=item(read.results[0]!);requireValue(JSON.stringify(row)===JSON.stringify(item({item_id:next.itemId,version:next.version,label:next.label,mode:next.mode,status:next.status})),"CHECKLIST_ITEM_READBACK_MISMATCH");return row;
   }
-  async saveAssignment(centerId:string,runningClassId:string,itemIds:readonly string[],expectedVersion:number,attribution:Actor,guards:readonly D1PreparedStatement[]=[]){
-    actor(attribution);const state=await this.readClassConfiguration(centerId,runningClassId);
+  async saveAssignment(centerId:string,runningClassId:string,itemIds:readonly string[],expectedVersion:number,attribution:Actor,guards:readonly D1PreparedStatement[]=[],preloaded?:{assignment:ChecklistAssignment;catalog:readonly ChecklistItemRevision[]}){
+    actor(attribution);const state=preloaded??await this.readClassConfiguration(centerId,runningClassId);
     const next=replaceChecklistAssignment(state.assignment,expectedVersion,itemIds,state.catalog);
     const results=await this.db.batch<AssignmentRow>([...guards,
       this.assignmentStatement("INSERT INTO delivery_running_class_checklist_revisions(running_class_id,center_id,version,item_ids_json,actor_user_id,changed_at) VALUES(?,?,?,?,?,?)").bind(next.runningClassId,next.centerId,next.version,JSON.stringify(next.itemIds),attribution.userId,attribution.changedAt),
