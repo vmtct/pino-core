@@ -11,6 +11,11 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-3165: additive BO 'Bản tin' (News) briefings and append-only responses tables; predecessor and SQL pinned.
+  "0256_bo_news_briefings.sql": Object.freeze({
+    sha256: "c3e948dbac60bcf172392c1dfa3e78234f5e70258310c9906f108892ae115ed6",
+    previousHead: "0255_pinoria_garden_station_no_window.sql",
+  }),
   // PAP-2947: Trạm TOS PA windowless garden trigger update; predecessor and SQL pinned.
   "0255_pinoria_garden_station_no_window.sql": Object.freeze({
     sha256: "c6435a3e359476f1f30e016630e19dac3d6492e656cc939ceda36cc2f26c76d1",
@@ -746,6 +751,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     // PAP-2474: exact migration and predecessor bytes; never generic DDL admission.
     // PAP-2796: pin exact Stage 1 SQL and predecessor; no generic admission.
     // PAP-2850: preserve the exact applied predecessor and immutable SQL bytes.
+    if (file === "0256_bo_news_briefings.sql") {
+      if (pending.length === 1 && isAdmittedStructuralMigration(file, contents, appliedNames, pending) &&
+          createHash("sha256").update(String(migrationSources["0255_pinoria_garden_station_no_window.sql"])).digest("hex") ===
+            "c6435a3e359476f1f30e016630e19dac3d6492e656cc939ceda36cc2f26c76d1") continue;
+      fail("requires exact PAP-3165 BO news briefings admission: " + file);
+    }
     if (file === "0255_pinoria_garden_station_no_window.sql") {
       if (pending.length === 1 && isAdmittedStructuralMigration(file, contents, appliedNames, pending) &&
           createHash("sha256").update(String(migrationSources["0254_companion_catalog_v2.sql"])).digest("hex") ===
