@@ -126,3 +126,42 @@ export function quoteStoredRecipientCommitFence(centerId:string):{sql:string;bin
   " WHEN 'INDEPENDENT_MYTIME' THEN CASE WHEN "+j("guestId")+" IS NOT NULL THEN EXISTS ("+guest+") ELSE "+namePresent("learnerName")+" END"+
   " ELSE 0 END)",bindings:[centerId,centerId,centerId,centerId,centerId,centerId]};
 }
+
+export type QuoteRecipientLabels=Readonly<{parentName:string|null;learnerName:string}>;
+/** Internal identity projection for an already admitted quote command, not an API or actor grant.
+ * Reuse the recipient eligibility predicate in the same read. No contact details, identity
+ * creation, fallback names for known IDs, or inferred parent for an independent guest. */
+export class QuoteRecipientLabelReader {
+ constructor(private readonly db:D1Database){}
+ async resolve(recipient:Recipient,centerId:string,at:Date):Promise<QuoteRecipientLabels|null>{
+  const eligible=quoteRecipientWriteFence(recipient,centerId,at);
+  let select:string;
+  let args:(string|null)[];
+  switch(recipient.mode){
+   case "EXISTING_PARENT_EXISTING_LEARNER":
+    select="SELECT p.display_name AS parentName,s.display_name AS learnerName FROM parent_user_identity_view p JOIN student_profile_identity_view s ON s.id=? AND s.status='ACTIVE' WHERE p.id=? AND p.status='ACTIVE'";
+    args=[recipient.learnerId,recipient.parentId];break;
+   case "EXISTING_PARENT_NEW_LEARNER":
+    select="SELECT p.display_name AS parentName,? AS learnerName FROM parent_user_identity_view p WHERE p.id=? AND p.status='ACTIVE'";
+    args=[recipient.learnerName,recipient.parentId];break;
+   case "NEW_PARENT_NEW_LEARNER":
+    select="SELECT ? AS parentName,? AS learnerName WHERE 1=1";
+    args=[recipient.parentName,recipient.learnerName];break;
+   case "INDEPENDENT_MYTIME":
+    if("guestId" in recipient){
+     select="SELECT NULL AS parentName,g.name AS learnerName FROM mytime_guest_identity_view g WHERE g.id=? AND g.center_id=? AND g.category='ADULT'";
+     args=[recipient.guestId,centerId];
+    }else{
+     select="SELECT NULL AS parentName,? AS learnerName WHERE 1=1";
+     args=[recipient.learnerName];
+    }
+    break;
+  }
+  const rows=(await this.db.prepare(select+" AND "+eligible.sql+" AND EXISTS(SELECT 1 FROM centers WHERE id=? AND status='active') LIMIT 2")
+   .bind(...args,...eligible.bindings,centerId).all<QuoteRecipientLabels>()).results;
+  const row=rows[0];
+  if(rows.length!==1||!row||typeof row.learnerName!=="string"||!row.learnerName.trim())return null;
+  if(recipient.mode!=="INDEPENDENT_MYTIME"&&(typeof row.parentName!=="string"||!row.parentName.trim()))return null;
+  return {parentName:row.parentName===null?null:row.parentName.trim(),learnerName:row.learnerName.trim()};
+ }
+}

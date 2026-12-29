@@ -8,7 +8,7 @@ import manifest from "./manifest.json";
 
 type Context = Parameters<QuoteDraftPolicy["validate"]>[1];
 type Json = CanonicalQuoteDraft["payload"];
-type BoundRecipient = Readonly<{parentName:string;learnerName:string;earlyRenewal:boolean;earlyRenewalDeadline:string}>;
+type BoundRecipient = Readonly<{parentName:string|null;learnerName:string;earlyRenewal:boolean;earlyRenewalDeadline:string}>;
 /** Identity-owned provider must resolve actual current labels and renewal eligibility.
  * Not a browser field; no fallback to a fabricated identity, date or renewal grant.
  * M2A current recipient fence proves exactly one learner; multi-learner transport remains held. */
@@ -42,8 +42,9 @@ export class IapQuoteDraftPolicy implements QuoteDraftPolicy {
   // Unpriced consultation is persisted as a distinct explicit shape, not a fake IAP price.
   if(consultation){
    if(line.pathId!==null||line.position!==null||line.start!==""||line.end!==""||!Array.isArray(line.weekdays)||line.weekdays.length!==0||line.courseCount!==null||line.installments!==null||line.benefit!==null||body.firstDue!==null)return invalid();
-   return {policyVersion:version,payload:{consultationOnly:true,program:line.program,parentName:identity.parentName,learnerName:identity.learnerName}};
+   return {policyVersion:version,payload:{consultationOnly:true,program:line.program,parentName:context.recipient.mode==="INDEPENDENT_MYTIME"?null:identity.parentName,learnerName:identity.learnerName}};
   }
+  if(identity.parentName===null)return unavailable();
   try{
    const draft=validateDraft({id:null,parentName:identity.parentName,firstDue:body.firstDue,asOf,sameFamily:true,
     learners:[{id:"L1",name:identity.learnerName,program:"AC",pathId:line.pathId,position:line.position,

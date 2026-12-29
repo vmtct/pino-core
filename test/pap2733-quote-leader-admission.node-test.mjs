@@ -5,7 +5,9 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {QuoteLeaderAdmission,QUOTE_TOS_DRAFT_PERMISSIONS,quoteLeaderWriteFence} from '../src/modules/workforce/application/quote-leader-admission.ts';
-import {QuoteRecipientAdmission,quoteRecipientWriteFence} from '../src/modules/identity/application/quote-recipient-admission.ts';
+import {IapQuoteDraftPolicy} from '../src/integrations/iap-quote-policy/iap-quote-draft-policy.ts';
+import {D1IapQuoteIdentityBinding} from '../src/integrations/iap-quote-policy/d1-iap-quote-identity-binding.ts';
+import {QuoteRecipientLabelReader,QuoteRecipientAdmission,quoteRecipientWriteFence} from '../src/modules/identity/application/quote-recipient-admission.ts';
 import {QUOTE_DRAFT_PERMISSION_COMMIT_PREDICATE} from '../src/modules/access-control/application/quote-draft-commit-fence.ts';
 // Synthetic executable command contract only; never imported by the serving application.
 const candidateSchema=[
@@ -322,3 +324,48 @@ async function exerciseWorkerdQuoteRepository(f,scopes){
   assert.equal(audit.n,6);
  }finally{await mf.dispose()}
 }
+
+test('IAP identity binding derives only scoped labels and never fabricates renewal or independent parent',async()=>{
+ const f=fixture();try{
+  f.sql.exec([
+   'CREATE TABLE parent_user_identity_view(id TEXT,status TEXT,display_name TEXT);CREATE TABLE parent_center_affiliations(parent_user_id TEXT,center_id TEXT,status TEXT);',
+   'CREATE TABLE guardian_relationships(parent_user_id TEXT,student_id TEXT,status TEXT,effective_from TEXT,effective_until_exclusive TEXT);CREATE TABLE student_profiles(id TEXT,status TEXT);CREATE TABLE student_profile_identity_view(id TEXT,status TEXT,display_name TEXT);CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT);',
+   'CREATE TABLE subscriptions(id TEXT,student_profile_id TEXT,lifecycle TEXT);CREATE TABLE enrollments(subscription_id TEXT,running_class_id TEXT,effective_from_local_date TEXT,effective_until_exclusive_local_date TEXT);CREATE TABLE running_classes(id TEXT,center_id TEXT);',
+   'CREATE TABLE mytime_guest_identity_view(id TEXT,center_id TEXT,category TEXT,name TEXT);'
+  ].join(''));
+  const center=id(3),other=id(23),parent=id(11),learner=id(12),guest=id(13),at=new Date('2026-12-29T00:00:00Z');
+  f.exec("INSERT INTO parent_user_identity_view VALUES(?,'ACTIVE','Canonical Parent')",parent);
+  f.exec("INSERT INTO student_profiles VALUES(?,'ACTIVE')",learner);
+  f.exec("INSERT INTO student_profile_identity_view VALUES(?,'ACTIVE','Canonical Learner')",learner);
+  f.exec("INSERT INTO guardian_relationships VALUES(?,?,'ACTIVE','2000-01-01T00:00:00.000Z',NULL)",parent,learner);
+  f.exec("INSERT INTO student_center_affiliations VALUES(?,?)",learner,center);
+  f.exec("INSERT INTO mytime_guest_identity_view VALUES(?,?,'ADULT','Canonical Guest')",guest,center);
+  const pair={mode:'EXISTING_PARENT_EXISTING_LEARNER',parentId:parent,learnerId:learner};
+  const reader=new QuoteRecipientLabelReader(f.db),binding=new D1IapQuoteIdentityBinding(f.db);
+  const resolve=(recipient,centerId=center)=>reader.resolve(recipient,centerId,at);
+  assert.deepEqual(await resolve(pair),{parentName:'Canonical Parent',learnerName:'Canonical Learner'});
+  assert.equal(await resolve(pair,other),null);
+  assert.equal(await resolve({...pair,learnerId:id(99)}),null);
+  assert.deepEqual(await resolve({mode:'EXISTING_PARENT_NEW_LEARNER',parentId:parent,learnerName:'Intake',intakeOnly:true}),{parentName:'Canonical Parent',learnerName:'Intake'});
+  assert.deepEqual(await resolve({mode:'NEW_PARENT_NEW_LEARNER',parentName:'Intake Parent',learnerName:'Intake Learner',intakeOnly:true}),{parentName:'Intake Parent',learnerName:'Intake Learner'});
+  const independent={mode:'INDEPENDENT_MYTIME',guestId:guest,consultationOnly:true};
+  assert.deepEqual(await resolve(independent),{parentName:null,learnerName:'Canonical Guest'});
+  assert.deepEqual(await resolve({mode:'INDEPENDENT_MYTIME',learnerName:'Intake Guest',consultationOnly:true}),{parentName:null,learnerName:'Intake Guest'});
+  assert.equal(await resolve(independent,other),null);
+  const b=await binding.resolve({recipient:pair,centerId:center,at});
+  assert.deepEqual(b,{parentName:'Canonical Parent',learnerName:'Canonical Learner',earlyRenewal:false,earlyRenewalDeadline:''});
+  const canonical=await new IapQuoteDraftPolicy(binding).validate({firstDue:'2026-12-30',lines:[{program:'AC',pathId:'J01',position:1,start:'',end:'',weekdays:[],courseCount:2,installments:2,benefit:'standard'}]},{recipient:pair,centerId:center,at});
+  assert.equal(canonical.payload.parentName,'Canonical Parent');assert.equal(canonical.payload.learners[0].name,'Canonical Learner');
+  const consultation=await new IapQuoteDraftPolicy(binding).validate({firstDue:null,lines:[{program:'MYTIME',pathId:null,position:null,start:'',end:'',weekdays:[],courseCount:null,installments:null,benefit:null}]},{recipient:independent,centerId:center,at});
+  assert.deepEqual(consultation.payload,{consultationOnly:true,program:'MYTIME',parentName:null,learnerName:'Canonical Guest'});
+  f.exec("INSERT INTO student_profile_identity_view VALUES(?,'ACTIVE','Duplicate Learner')",learner);
+  assert.equal(await resolve(pair),null);
+  f.exec("DELETE FROM student_profile_identity_view WHERE display_name='Duplicate Learner'");
+  f.exec("UPDATE guardian_relationships SET status='REVOKED' WHERE student_id=?",learner);
+  assert.equal(await resolve(pair),null);
+  f.exec("UPDATE mytime_guest_identity_view SET category='MINOR' WHERE id=?",guest);
+  assert.equal(await resolve(independent),null);
+  f.exec("UPDATE centers SET status='inactive' WHERE id=?",center);
+  assert.equal(await resolve({mode:'NEW_PARENT_NEW_LEARNER',parentName:'P',learnerName:'L',intakeOnly:true}),null);
+ }finally{f.close()}
+});
