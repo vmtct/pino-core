@@ -1,3 +1,10 @@
+import {dispatchQuoteDraftCandidate,QUOTE_DRAFT_CANDIDATE_PREFIX} from "./quote-draft-transport-candidate";
+import {QuoteLeaderAdmission} from "../../modules/workforce/application/quote-leader-admission";
+import {QuoteRecipientAdmission} from "../../modules/identity/application/quote-recipient-admission";
+import {QuoteDraftService} from "../../modules/acquisition/application/quote-draft-service";
+import {D1QuoteDraftRepository} from "../../modules/acquisition/persistence/d1-quote-draft-repository";
+import {IapQuoteDraftPolicy} from "../../integrations/iap-quote-policy/iap-quote-draft-policy";
+import {D1IapQuoteIdentityBinding} from "../../integrations/iap-quote-policy/d1-iap-quote-identity-binding";
 import {scheduleGardenVisit} from "./garden-arrival";
 import {dispatchGardenPasswordRequest} from "./pinoria-garden-execution";
 import {dispatchMissionLessonRuntime} from "../mission-lesson-runtime";
@@ -110,6 +117,16 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const giftTv=await dispatchStudentHouseGiftTv(env,operatorContext,access,principal,request);
     if(giftTv)return{status:giftTv.status,body:giftTv.body,requestId:context.requestId};
     // PAP-1574: exact Guest namespace; provider-only mode, default Staging OFF.
+    const quotePath=request.path.replace(/^\/+|\/+$/g,"");
+    if(!support && (context.environment==="staging"||context.environment==="development") &&
+       (quotePath===QUOTE_DRAFT_CANDIDATE_PREFIX||quotePath.startsWith(QUOTE_DRAFT_CANDIDATE_PREFIX+"/"))){
+      const leader=new QuoteLeaderAdmission(env.DB,access);
+      const service=new QuoteDraftService(leader,new QuoteRecipientAdmission(env.DB,leader),
+        new IapQuoteDraftPolicy(new D1IapQuoteIdentityBinding(env.DB)),new D1QuoteDraftRepository(env.DB));
+      const result=await dispatchQuoteDraftCandidate(service,operatorContext,principal,
+        {surface:"TOS",mode:context.environment,leader},request);
+      if(result)return {...result,requestId:context.requestId};
+    }
     const guestPath=request.path.replace(/^\/+|\/+$/g,"");
     if(guestPath===GUEST_HOUSE_VISIT_ROUTE_PREFIX||guestPath.startsWith(GUEST_HOUSE_VISIT_ROUTE_PREFIX+"/")){
       const mode=guestHouseRuntimeMode(env);

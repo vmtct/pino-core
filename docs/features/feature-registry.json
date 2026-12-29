@@ -2969,6 +2969,60 @@
       ],
       "featureKind": "LEGACY_SNAPSHOT",
       "scopeNote": "Historical facts-only coordination identity. Care records do not grant/block migrated source authority; Jira Job + Directives and live ownership facts govern execution."
+    },
+    {
+      "featureCode": "PLT-QUOTE",
+      "featureId": "personalized-online-quote",
+      "domain": "PLATFORM",
+      "title": "Personalized Online Quote",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "specPath": "docs/features/approved/personalized-online-quote.md",
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/personalized-online-quote.md",
+        "docs/PAP2733-quote-admission.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/personalized-online-quote-m2a-handoff.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "center-identity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "workforce-shift-operations",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "workforce-timekeeping",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "workforce-staff-duty-lifecycle",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "mytime-guest-profile",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "recurring-learning-product-plan-billing",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "scopeNote": "PAP-2624 / PAP-2733 M2A draft-only Core acquisition implementation approved; M2B issuance/delivery and real migration held."
     }
   ]
 }
