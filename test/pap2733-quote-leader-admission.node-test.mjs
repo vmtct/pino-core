@@ -320,6 +320,5 @@ async function exerciseWorkerdQuoteRepository(f,scopes){
   assert.equal((await repo.list(b.list,20)).length,1);
   const audit=await db.prepare("SELECT COUNT(*) AS n FROM candidate_operator_audit").first();
   assert.equal(audit.n,6);
-  console.log('PAP-2733 local Workerd D1: four cases, two Centers, CAS/recovery, expiry/duty and audit PASS');
  }finally{await mf.dispose()}
 }
