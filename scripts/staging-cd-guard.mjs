@@ -11,6 +11,11 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-2947: Trạm TOS PA windowless garden trigger update; predecessor and SQL pinned.
+  "0255_pinoria_garden_station_no_window.sql": Object.freeze({
+    sha256: "c6435a3e359476f1f30e016630e19dac3d6492e656cc939ceda36cc2f26c76d1",
+    previousHead: "0254_companion_catalog_v2.sql",
+  }),
   // PAP-3142 / PAP-3143: additive Companion V2 authoring revisions, scoped grants, hatches, views and guards; predecessor and SQL pinned.
   "0254_companion_catalog_v2.sql": Object.freeze({
     sha256: "7947538c7b765356859d799fd24c82c84d7b6b4ce4075517cfe6299bfc2dda29",
@@ -741,6 +746,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     // PAP-2474: exact migration and predecessor bytes; never generic DDL admission.
     // PAP-2796: pin exact Stage 1 SQL and predecessor; no generic admission.
     // PAP-2850: preserve the exact applied predecessor and immutable SQL bytes.
+    if (file === "0255_pinoria_garden_station_no_window.sql") {
+      if (pending.length === 1 && isAdmittedStructuralMigration(file, contents, appliedNames, pending) &&
+          createHash("sha256").update(String(migrationSources["0254_companion_catalog_v2.sql"])).digest("hex") ===
+            "7947538c7b765356859d799fd24c82c84d7b6b4ce4075517cfe6299bfc2dda29") continue;
+      fail("requires exact PAP-2947 Sky Garden Station admission: " + file);
+    }
     if (file === "0254_companion_catalog_v2.sql") {
       if (pending.length === 1 && isAdmittedStructuralMigration(file, contents, appliedNames, pending) &&
           createHash("sha256").update(String(migrationSources["0253_tos_action_intent_events.sql"])).digest("hex") ===
