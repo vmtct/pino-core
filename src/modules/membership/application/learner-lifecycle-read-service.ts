@@ -212,22 +212,25 @@ export class LearnerLifecycleReadService {
       filterParams.push(input.owningCenterId);
     }
     const filterWhere=filters.join(" AND "),cursorClause="(? IS NULL OR s.created_at<? OR (s.created_at=? AND s.id<?))";
-    const totalRow=await this.db.prepare(`SELECT count(*) total FROM subscriptions s JOIN student_profile_identity_view sp ON sp.id=s.student_profile_id JOIN path_programs p ON p.id=s.path_program_id WHERE ${filterWhere}`)
-      .bind(...filterParams).first<{total:number}>();
     const pageParams:(string|number|null)[]=[...filterParams,beforeCreatedAt,beforeCreatedAt,beforeCreatedAt,beforeSubscriptionId,limit+1];
-    const rows=(await this.db.prepare(`SELECT s.id,s.student_profile_id,sp.display_name student_display_name,s.path_program_id,p.display_name path_display_name,
-      s.lifecycle,s.service_starts_on,s.contractual_ends_on,s.weekly_session_commitment,s.term_weeks,s.commercial_reference,
-      ${input.owningCenterId?"usage.purchased_sessions,usage.consumed_sessions,usage.remaining_sessions,":""}
-      s.product_plan_id,s.created_at,s.updated_at,s.version,
-      COALESCE((SELECT bi.unit_price_minor FROM bill_items bi WHERE bi.subscription_id=s.id ORDER BY bi.created_at DESC LIMIT 1),
-        (SELECT pp.list_price_minor FROM product_plans pp WHERE pp.id=s.product_plan_id)) list_price_minor,
-      COALESCE((SELECT bi.discount_amount_minor FROM bill_items bi WHERE bi.subscription_id=s.id ORDER BY bi.created_at DESC LIMIT 1),0) item_discount_minor,
-      COALESCE((SELECT b.bill_discount_minor FROM bill_items bi JOIN bills b ON b.id=bi.bill_id WHERE bi.subscription_id=s.id ORDER BY bi.created_at DESC LIMIT 1),0) bill_discount_minor,
-      ${this.unitBalanceSql()} unit_balance
-      FROM subscriptions s JOIN student_profile_identity_view sp ON sp.id=s.student_profile_id JOIN path_programs p ON p.id=s.path_program_id
-      ${input.owningCenterId?"JOIN subscription_diary_usage usage ON usage.id=s.id AND usage.center_id=s.center_id":""}
-      WHERE ${filterWhere} AND ${cursorClause} ORDER BY s.created_at DESC,s.id DESC LIMIT ?`)
-      .bind(...pageParams).all<SubscriptionDirectoryRow>()).results;
+    const [totalRow, rowsResult] = await Promise.all([
+      this.db.prepare(`SELECT count(*) total FROM subscriptions s JOIN student_profile_identity_view sp ON sp.id=s.student_profile_id JOIN path_programs p ON p.id=s.path_program_id WHERE ${filterWhere}`)
+        .bind(...filterParams).first<{total:number}>(),
+      this.db.prepare(`SELECT s.id,s.student_profile_id,sp.display_name student_display_name,s.path_program_id,p.display_name path_display_name,
+        s.lifecycle,s.service_starts_on,s.contractual_ends_on,s.weekly_session_commitment,s.term_weeks,s.commercial_reference,
+        ${input.owningCenterId?"usage.purchased_sessions,usage.consumed_sessions,usage.remaining_sessions,":""}
+        s.product_plan_id,s.created_at,s.updated_at,s.version,
+        COALESCE((SELECT bi.unit_price_minor FROM bill_items bi WHERE bi.subscription_id=s.id ORDER BY bi.created_at DESC LIMIT 1),
+          (SELECT pp.list_price_minor FROM product_plans pp WHERE pp.id=s.product_plan_id)) list_price_minor,
+        COALESCE((SELECT bi.discount_amount_minor FROM bill_items bi WHERE bi.subscription_id=s.id ORDER BY bi.created_at DESC LIMIT 1),0) item_discount_minor,
+        COALESCE((SELECT b.bill_discount_minor FROM bill_items bi JOIN bills b ON b.id=bi.bill_id WHERE bi.subscription_id=s.id ORDER BY bi.created_at DESC LIMIT 1),0) bill_discount_minor,
+        ${this.unitBalanceSql()} unit_balance
+        FROM subscriptions s JOIN student_profile_identity_view sp ON sp.id=s.student_profile_id JOIN path_programs p ON p.id=s.path_program_id
+        ${input.owningCenterId?"JOIN subscription_diary_usage usage ON usage.id=s.id AND usage.center_id=s.center_id":""}
+        WHERE ${filterWhere} AND ${cursorClause} ORDER BY s.created_at DESC,s.id DESC LIMIT ?`)
+        .bind(...pageParams).all<SubscriptionDirectoryRow>(),
+    ]);
+    const rows = rowsResult.results;
     const hasMore=rows.length>limit,selected=rows.slice(0,limit);
     const items=selected.map(row=>{
       const list=row.list_price_minor===null?null:Number(row.list_price_minor),itemDiscount=Number(row.item_discount_minor??0),billDiscount=Number(row.bill_discount_minor??0),balance=row.unit_balance===null?null:Number(row.unit_balance);
