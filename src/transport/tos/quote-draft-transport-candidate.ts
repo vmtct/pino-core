@@ -1,7 +1,8 @@
 /** PAP-2733 / PAP-3153: isolated draft transport candidate. NOT mounted.
- * An admitted service-to-service caller must derive principal, surface and Center
+ * An admitted service-to-service caller must derive principal and surface
  * from verified server-side context. These values must never be read from JSON.
  */
+import type {QuoteLeaderAdmission} from "../../modules/workforce/application/quote-leader-admission";
 import type {RequestContext} from "../../app/request-context";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import type {QuoteDraftService} from "../../modules/acquisition/application/quote-draft-service";
@@ -12,7 +13,7 @@ import {ErrorCode} from "../../platform/errors/error-codes";
 
 export const QUOTE_DRAFT_CANDIDATE_PREFIX="acquisition/quote-drafts";
 type Service=Pick<QuoteDraftService,"list"|"read"|"create"|"recover"|"update">;
-type TrustedScope=Readonly<{surface:string;centerId:string;mode:"development"|"staging"}>;
+type TrustedScope=Readonly<{surface:string;leader:Pick<QuoteLeaderAdmission,"resolveCenter">;mode:"development"|"staging"}>;
 const denied=():never=>{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Quote operator scope denied",category:"forbidden",httpStatus:403});};
 const invalid=():never=>{throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid quote draft request",category:"validation",httpStatus:400});};
 function exact(value:unknown,required:readonly string[],optional:readonly string[]=[]):Record<string,unknown>{
@@ -33,29 +34,31 @@ export async function dispatchQuoteDraftCandidate(service:Service,context:Reques
  if((scope.mode!=="development"&&scope.mode!=="staging")||context.environment!==scope.mode||
    scope.surface!=="TOS"||actor?.actorType!=="user"||actor.support||principal.externalProvider==="support"||
    !principal.externalSubject||actor.subject!==principal.externalSubject||actor.actorId!==principal.userId||
-   !principal.staffMemberId||!isCanonicalId(scope.centerId))return denied();
+   !principal.staffMemberId)return denied();
+ const centerId=await scope.leader.resolveCenter(principal);
+ if(!isCanonicalId(centerId))return denied();
  const method=request.method.toUpperCase(),suffix=path===QUOTE_DRAFT_CANDIDATE_PREFIX?"":path.slice(QUOTE_DRAFT_CANDIDATE_PREFIX.length+1);
  const body=request.body===undefined&&(method==="GET")?{}:request.body;
  // Intent ID is the sole create/recovery key; reject competing idempotency headers.
  if(request.idempotencyKey!==undefined)return invalid();
  if(method==="GET"&&suffix===""){
   const query=exact(body,[],["limit"]);
-  return {status:200,body:{data:await service.list(principal,scope.centerId,limit(query.limit))}};
+  return {status:200,body:{data:await service.list(principal,centerId,limit(query.limit))}};
  }
  if(method==="POST"&&suffix===""){
-  const result=await service.create(principal,scope.centerId,exact(body,["intentId","recipient","draft"]));
+  const result=await service.create(principal,centerId,exact(body,["intentId","recipient","draft"]));
   return {status:result.outcome==="created"?201:200,body:{data:result}};
  }
  if(method==="POST"&&suffix==="recover"){
-  return {status:200,body:{data:await service.recover(principal,scope.centerId,exact(body,["intentId","recipient","draft"]))}};
+  return {status:200,body:{data:await service.recover(principal,centerId,exact(body,["intentId","recipient","draft"]))}};
  }
  if(!isCanonicalId(suffix))return invalid();
  if(method==="GET"){
   exact(body,[]);
-  return {status:200,body:{data:await service.read(principal,scope.centerId,suffix)}};
+  return {status:200,body:{data:await service.read(principal,centerId,suffix)}};
  }
  if(method==="PATCH"){
-  return {status:200,body:{data:await service.update(principal,scope.centerId,suffix,exact(body,["expectedRevision","recipient","draft"]))}};
+  return {status:200,body:{data:await service.update(principal,centerId,suffix,exact(body,["expectedRevision","recipient","draft"]))}};
  }
  return invalid();
 }

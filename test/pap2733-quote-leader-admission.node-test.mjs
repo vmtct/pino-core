@@ -310,6 +310,18 @@ async function exerciseWorkerdQuoteRepository(f,scopes){
   for(const c of inputs){assert.equal((await repo.create(c)).outcome,'created');assert.equal((await repo.recover(c)).id,c.id)}
   assert.equal((await repo.list(a.list,20)).length,4);assert.equal((await repo.list(b.list,20)).length,1);
   assert.equal(await repo.read(b.read,inputs[0].id),null);
+  const {dispatchQuoteDraftCandidate,QUOTE_DRAFT_CANDIDATE_PREFIX}=await import('../src/transport/tos/quote-draft-transport-candidate.ts');
+  const {QuoteDraftService}=await import('../src/modules/acquisition/application/quote-draft-service.ts');
+  const leader=new QuoteLeaderAdmission(db,f.access);
+  const service=new QuoteDraftService(leader,new QuoteRecipientAdmission(db,leader),new IapQuoteDraftPolicy(new D1IapQuoteIdentityBinding(db)),repo);
+  const scopedGet=(offset,suffix='')=>{
+   const principal=f.principal(offset);
+   const context={environment:'development',actor:{actorType:'user',actorId:principal.userId,subject:principal.externalSubject}};
+   return dispatchQuoteDraftCandidate(service,context,principal,{surface:'TOS',mode:'development',leader},{method:'GET',path:QUOTE_DRAFT_CANDIDATE_PREFIX+suffix});
+  };
+  assert.deepEqual((await scopedGet(0)).body.data.map(x=>x.id).sort(),inputs.slice(0,4).map(x=>x.id).sort());
+  assert.deepEqual((await scopedGet(20)).body.data.map(x=>x.id),[inputs[4].id]);
+  await assert.rejects(scopedGet(20,'/'+inputs[0].id),e=>e.httpStatus===409);
   // Exercise ordered 3-learner family using actual Workerd SQL and the same recipient admission.
   const second=id(14),center=a.create.centerId;
   await db.prepare("INSERT INTO student_profiles VALUES(?,'ACTIVE')").bind(second).run();
@@ -455,4 +467,18 @@ test('Core migration matches the rehearsed quote schema, rejects existing stores
   assert.equal(db.prepare('SELECT count(*) AS n FROM quotes').get().n,0);
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
  }finally{db.close();reference.close()}
+});
+test('server resolves Center from one open session and denies ambiguous duty even after admission',async()=>{
+ const f=fixture();
+ try{
+  for(const off of [0,20])assert.equal(await f.service.resolveCenter(f.principal(off)),id(3+off));
+  const p=f.principal(),scope=await f.service.require(p,'create',id(3)),guard=quoteLeaderWriteFence(scope);
+  await assert.rejects(f.service.resolveCenter({...p,externalProvider:'support'}));
+  f.exec("INSERT INTO workforce_timekeeping_sessions VALUES(?,?,?,?,?,?)",id(41),id(2),id(23),id(25),'2026-12-28','OPEN');
+  await assert.rejects(f.service.resolveCenter(p));
+  await assert.rejects(f.service.require(p,'create',id(3)));
+  assert.equal(f.sql.prepare('SELECT '+guard.sql+' AS eligible').get(...guard.bindings).eligible,0);
+  f.exec("UPDATE workforce_timekeeping_sessions SET status='CLOSED' WHERE staff_member_id=?",id(2));
+  await assert.rejects(f.service.resolveCenter(p));
+ }finally{f.close()}
 });

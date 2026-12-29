@@ -28,7 +28,7 @@ const ACTIVE_SCOPE_SQL=`SELECT ? AS userId,m.id AS staffMemberId,s.id AS session
   AND a.staff_member_id=m.id AND a.center_id=s.center_id AND a.work_date=s.work_date
  JOIN workforce_shift_leader_responsibilities l ON l.shift_assignment_id=a.id AND l.status='ACTIVE'
   AND l.center_id=a.center_id AND l.work_date=a.work_date AND l.shift_template_id=a.shift_template_id
- WHERE m.status='active' AND m.id=? AND c.id=? AND ${ACTIVE_STAFF_IDENTITY_COMMIT_PREDICATE}
+ WHERE m.status='active' AND (SELECT COUNT(*) FROM workforce_timekeeping_sessions open_shift WHERE open_shift.staff_member_id=m.id AND open_shift.status='OPEN')=1 AND m.id=? AND c.id=? AND ${ACTIVE_STAFF_IDENTITY_COMMIT_PREDICATE}
  LIMIT 2`;
 const activeScopeBindings=(userId:string,staffMemberId:string,centerId:string):string[]=>[userId,staffMemberId,centerId,userId,staffMemberId];
 const denied=():never=>{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Quote operator scope denied",category:"forbidden",httpStatus:403});};
@@ -54,6 +54,18 @@ export function quoteLeaderWriteFence(scope:QuoteLeaderScope):{sql:string;bindin
 
 export class QuoteLeaderAdmission {
  constructor(private readonly db:D1Database,private readonly access:QuoteAccess,private readonly clock:()=>Date=()=>new Date()){}
+ /** Server-only routing hint. Each draft action still requires authorization and atomic fences. */
+ async resolveCenter(principal:AccessPrincipal):Promise<string>{
+  if(!principal.staffMemberId||principal.externalProvider==="support")return denied();
+  const verified=await this.access.validatePrincipal(principal);
+  if(verified.userId!==principal.userId||verified.staffMemberId!==principal.staffMemberId||
+    verified.externalSubject!==principal.externalSubject||verified.externalProvider!==principal.externalProvider)return denied();
+  const {results}=await this.db.prepare("SELECT center_id AS centerId FROM workforce_timekeeping_sessions WHERE staff_member_id=? AND status='OPEN' LIMIT 2")
+   .bind(verified.staffMemberId).all<{centerId:string}>();
+  const row=results[0];
+  if(results.length!==1||!row||!isCanonicalId(row.centerId))return denied();
+  return row.centerId;
+ }
  async require(principal:AccessPrincipal,action:string,requestedCenterId:string):Promise<QuoteLeaderScope>{
   // Issuance, revoke, archive and sending stay held until their own admission.
   if(!actionAllowed(action)||!principal.staffMemberId||!isCanonicalId(requestedCenterId))return denied();

@@ -35,7 +35,7 @@ import {dispatchQuoteDraftCandidate,QUOTE_DRAFT_CANDIDATE_PREFIX} from '../src/t
 function transportFixture(){
  const f=fixture(),principal={...f.principal,staffMemberId:uuid(2),externalSubject:'synthetic-subject',externalProvider:'staff_pin',email:'fixture@example.test'};
  const context={environment:'development',requestId:uuid(20),actor:{actorType:'user',actorId:principal.userId,subject:principal.externalSubject}};
- const scope={surface:'TOS',centerId:uuid(6),mode:'development'};
+ const scope={surface:'TOS',leader:{resolveCenter:async()=>uuid(6)},mode:'development'};
  const dispatch=(method,suffix='',body,changes={})=>dispatchQuoteDraftCandidate(f.service,changes.context??context,changes.principal??principal,changes.scope??scope,{method,path:QUOTE_DRAFT_CANDIDATE_PREFIX+suffix,...(body===undefined?{}:{body}),...changes.request});
  return {...f,principal,context,scope,dispatch};
 }
@@ -49,11 +49,11 @@ test('unmounted transport candidate forwards only trusted Center and subject, wi
  assert.equal((await f.dispatch('PATCH','/'+id,{expectedRevision:1,recipient,draft:input.draft})).body.data.row.revision,2);
  await assert.rejects(f.dispatch('PATCH','/'+id,{expectedRevision:1,recipient,draft:input.draft}),e=>e.httpStatus===409);
  assert.equal(f.rows.size,1);
- assert.ok(f.calls.filter(x=>x[0]==='admit').every(x=>x[2]===f.scope.centerId));
+ assert.ok(f.calls.filter(x=>x[0]==='admit').every(x=>x[2]===uuid(6)));
 });
 test('candidate admits equivalent synthetic Centers and never reveals foreign draft',async()=>{
  const f=transportFixture(),a=(await f.dispatch('POST','',input)).body.data.row.id;
- const other={scope:{...f.scope,centerId:uuid(7)}};
+ const other={scope:{...f.scope,leader:{resolveCenter:async()=>uuid(7)}}};
  assert.deepEqual((await f.dispatch('GET','',undefined,other)).body.data,[]);
  await assert.rejects(f.dispatch('GET','/'+a,undefined,other),e=>e.httpStatus===409);
  const b=await f.dispatch('POST','',{...input,intentId:'12345678-1234-4234-8234-123456789abd'},other);
@@ -76,7 +76,7 @@ test('candidate fails closed for Production, wrong surface, forged subject, supp
  for(const changes of [
   {context:{...f.context,environment:'production'}},
   {context:{...f.context,environment:'staging'}},
-  {scope:{...f.scope,surface:'BO'}},{scope:{...f.scope,centerId:'bad'}},
+  {scope:{...f.scope,surface:'BO'}},{scope:{...f.scope,leader:{resolveCenter:async()=>'bad'}}},
   {context:{...f.context,actor:undefined}},
   {context:{...f.context,actor:{...f.context.actor,actorId:uuid(9)}}},
   {context:{...f.context,actor:{...f.context.actor,subject:'other'}}},
