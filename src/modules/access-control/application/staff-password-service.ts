@@ -46,6 +46,7 @@ interface SessionRow {
   id: string;
   user_id: string;
   expires_at: string;
+  last_used_at: string | null;
   revoked_at: string | null;
   version: number;
   login_identifier: string;
@@ -255,7 +256,7 @@ export class StaffPasswordService {
     const tokenHash = await sha256(token);
     const at = this.clock().toISOString();
     const row = await this.db.prepare(`SELECT
-      s.id,s.user_id,s.expires_at,s.revoked_at,s.version,
+      s.id,s.user_id,s.expires_at,s.last_used_at,s.revoked_at,s.version,
       c.login_identifier,c.password_change_required,u.status user_status,u.staff_member_id
       FROM access_staff_sessions s
       JOIN access_staff_password_credentials c ON c.user_id=s.user_id
@@ -265,15 +266,22 @@ export class StaffPasswordService {
     if (!row || row.revoked_at || row.expires_at <= at || row.user_status !== "active") sessionInvalid();
     if (row.password_change_required === 1) passwordChangeRequired();
 
+    // Throttle last_used_at writes (5 min window) so read-heavy BO requests do not
+    // serialize into D1 write transactions or trigger CAS retry storms under concurrency.
+    const lastUsedMs = row.last_used_at ? Date.parse(row.last_used_at) : NaN;
+    const nowMs = Date.parse(at);
+    const shouldTouch = !Number.isFinite(lastUsedMs) || (nowMs - lastUsedMs) >= 5 * 60 * 1000;
+    if (!shouldTouch) return toPrincipal(row);
+
     const touched = await this.writer.commit([
       this.db.prepare(`UPDATE access_staff_sessions
         SET last_used_at=?,version=version+1
         WHERE id=? AND version=? AND revoked_at IS NULL AND expires_at>?`)
         .bind(at, row.id, row.version, at),
     ]);
-        if (Number(touched[0]?.meta.changes ?? 0) !== 1) {
+    if (Number(touched[0]?.meta.changes ?? 0) !== 1) {
       const current = await this.db.prepare(`SELECT
-        s.id,s.user_id,s.expires_at,s.revoked_at,s.version,
+        s.id,s.user_id,s.expires_at,s.last_used_at,s.revoked_at,s.version,
         c.login_identifier,c.password_change_required,u.status user_status,u.staff_member_id
         FROM access_staff_sessions s
         JOIN access_staff_password_credentials c ON c.user_id=s.user_id

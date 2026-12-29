@@ -107,43 +107,50 @@ async function executeBoWithPrincipal(
   try {
     preflightAccessRuntime(env.DB, context);
     const path = request.path.replace(/^\/+|\/+$/g, "");
-    const access = new AccessService(env.DB);
+    // Enable request-scoped ACL memoization only on paths that do not rely on
+    // mid-request post-query revocation re-reads (other transports keep fresh reads).
+    const memoizeReads = path === "context"
+      || /^running-classes\/[^/]+\/(?:closing-)?checklist(?:\/capabilities)?$/.test(path)
+      || path === "ho/checklist"
+      || path.startsWith("ho/checklist/");
+    const access = new AccessService(env.DB, { memoizeReads });
     const principal = await resolve(access);
     if (path === "context") {
       if (request.resource) await access.authorizeSurface(principal, "BO", boResourceContext(request.resource));
       else await access.authorizeSurfaceEntry(principal, "BO");
       // PAP-1913: a selected Center is not an existence grant, even for Founder.
       // Authorize first so a Manager's forbidden Center remains 403.
-      if (request.resource?.centerId) {
-        const selectedCenter = parseCanonicalId<"center">(request.resource.centerId);
-        const activeCenter = await env.DB.prepare(
-          "SELECT 1 AS present FROM centers WHERE id=? AND status='active' LIMIT 1",
-        ).bind(selectedCenter).first<{ present: number }>();
-        if (!activeCenter) throw new DomainError({
-          code: ErrorCode.NotFound,
-          message: "Selected BO Center does not exist or is inactive",
-          category: "not_found",
-          httpStatus: 404,
-        });
-      }
-
-      const staffProfile = principal.staffMemberId
-        ? await env.DB.prepare(`SELECT display_label displayName,status,department,role_label roleLabel,employment_type employmentType FROM workforce_staff_members WHERE id=?`)
-            .bind(principal.staffMemberId)
-            .first<{ displayName: string; status: string; department: string | null; roleLabel: string | null; employmentType: string | null }>()
-        : null;
-
-      const entitlement = await access.getEntitlementProjection(principal, {}, null, undefined,
-        env.APP_ENV==="staging"&&request.resource?.centerId ? boResourceContext(request.resource) : undefined);
-      // PAP-1404: only an explicitly requested Center receives a Center-specific Student edit capability.
-      // The legacy unscoped permissionKeys projection remains unchanged for other BO consumers.
-      const scopedBirthEditAllowed = request.resource?.centerId
-        ? (await access.evaluateAnyFeatureResources(principal, "BO", ["student.birth_profile.edit"], [boResourceContext(request.resource)]))[0] === true
-        : null;
-      const scopedStudentEditAllowed = request.resource?.centerId
-        ? (await access.evaluateAnyFeatureResources(principal, "BO", ["student.profile.edit"], [boResourceContext(request.resource)]))[0] === true
-          || await access.hasFounderCenterAuthority(principal, boResourceContext(request.resource).centerId!)
-        : null;
+      const selectedCenter = request.resource?.centerId ? parseCanonicalId<"center">(request.resource.centerId) : null;
+      const resourceCtx = request.resource ? boResourceContext(request.resource) : null;
+      const [activeCenter, staffProfile, entitlement, scopedBirthEditAllowed, scopedStudentEditAllowed] = await Promise.all([
+        selectedCenter
+          ? env.DB.prepare("SELECT 1 AS present FROM centers WHERE id=? AND status='active' LIMIT 1").bind(selectedCenter).first<{ present: number }>()
+          : Promise.resolve({ present: 1 }),
+        principal.staffMemberId
+          ? env.DB.prepare(`SELECT display_label displayName,status,department,role_label roleLabel,employment_type employmentType FROM workforce_staff_members WHERE id=?`)
+              .bind(principal.staffMemberId)
+              .first<{ displayName: string; status: string; department: string | null; roleLabel: string | null; employmentType: string | null }>()
+          : Promise.resolve(null),
+        access.getEntitlementProjection(principal, {}, null, undefined,
+          env.APP_ENV==="staging" && resourceCtx?.centerId ? resourceCtx : undefined),
+        // PAP-1404: only an explicitly requested Center receives a Center-specific Student edit capability.
+        // The legacy unscoped permissionKeys projection remains unchanged for other BO consumers.
+        resourceCtx?.centerId
+          ? access.evaluateAnyFeatureResources(principal, "BO", ["student.birth_profile.edit"], [resourceCtx]).then(r => r[0] === true)
+          : Promise.resolve(null),
+        resourceCtx?.centerId
+          ? Promise.all([
+              access.evaluateAnyFeatureResources(principal, "BO", ["student.profile.edit"], [resourceCtx]).then(r => r[0] === true),
+              access.hasFounderCenterAuthority(principal, resourceCtx.centerId),
+            ]).then(([a, b]) => a || b)
+          : Promise.resolve(null),
+      ]);
+      if (selectedCenter && !activeCenter) throw new DomainError({
+        code: ErrorCode.NotFound,
+        message: "Selected BO Center does not exist or is inactive",
+        category: "not_found",
+        httpStatus: 404,
+      });
       return {
         status: 200,
         body: {

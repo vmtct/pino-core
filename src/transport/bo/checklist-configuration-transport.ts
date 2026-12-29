@@ -77,14 +77,13 @@ export async function dispatchChecklistConfiguration(env:Pick<Env,"DB">,context:
     const result=await store.createItem({label,mode,status},{userId:current.userId,changedAt:new Date().toISOString()},evidence,commitGuard(env.DB,current.userId,null,true));
     return {status:201,body:{data:result.item}};
    }
+   if(read&&capabilities){
+    const actor=await admitHo(),manage=await manageAllowed(()=>access.authorize(actor,checklistPermissions.catalogManage,{}));
+    return ok({surface:"HO",actorId:actor.userId,environment:context.environment,mode:checklistRuntimeMode(env),permissionKeys:[checklistPermissions.catalogView,...(manage?[checklistPermissions.catalogManage]:[])]});
+   }
    const rows=await store.readCatalog();
    if(read){
-    if(capabilities){
-     const actor=await admitHo(),manage=await manageAllowed(()=>access.authorize(actor,checklistPermissions.catalogManage,{}));
-     await admitHo();
-     return ok({surface:"HO",actorId:actor.userId,environment:context.environment,mode:checklistRuntimeMode(env),permissionKeys:[checklistPermissions.catalogView,...(manage?[checklistPermissions.catalogManage]:[])]});
-    }
-    const value=itemId?rows.find(r=>r.itemId===itemId):rows;if(!value)missing();await admitHo();return ok(value);
+    const value=itemId?rows.find(r=>r.itemId===itemId):rows;if(!value)missing();return ok(value);
    }
    const prior=rows.find(r=>r.itemId===itemId);if(!prior)missing();
    const body=fields(req.body,["label","mode","status","expectedVersion"]),label=body.label,mode=body.mode,status=body.status;
@@ -106,24 +105,21 @@ export async function dispatchChecklistConfiguration(env:Pick<Env,"DB">,context:
    }
    return {actor,founder};
   };
-  await admitBo();
+  const {actor,founder}=await admitBo();
   if(!read&&checklistRuntimeMode(env)!=="CHECKLIST_V1")conflict();
+  if(read&&capabilities){
+   await store.assertClassScope(centerId,runningClassId);
+   const manage=founder||await manageAllowed(()=>access.authorize(actor,checklistPermissions.assignmentManage,{centerId}));
+   return ok({surface:"BO",actorId:actor.userId,environment:context.environment,mode:checklistRuntimeMode(env),permissionKeys:[checklistPermissions.assignmentView,...(manage?[checklistPermissions.assignmentManage]:[])],scope:{centerId,runningClassId}});
+  }
   const prior=await store.readAssignmentConfiguration(centerId,runningClassId);
   if(read){
-   if(capabilities){
-    const {actor,founder}=await admitBo(),manage=founder||await manageAllowed(()=>access.authorize(actor,checklistPermissions.assignmentManage,{centerId}));
-    const verified=await admitBo();
-    // If the Founder admission changed while checking, require a fresh read.
-    if(verified.founder!==founder)denied();
-    return ok({surface:"BO",actorId:actor.userId,environment:context.environment,mode:checklistRuntimeMode(env),permissionKeys:[checklistPermissions.assignmentView,...(manage?[checklistPermissions.assignmentManage]:[])],scope:{centerId,runningClassId}});
-   }
-   await admitBo();return ok(prior);
+   return ok(prior);
   }
   const body=fields(req.body,["itemIds","expectedVersion"]);
   if(!Array.isArray(body.itemIds)||body.itemIds.some((v:unknown)=>typeof v!=="string"||!isCanonicalId(v))||new Set(body.itemIds).size!==body.itemIds.length)invalid();
   const expected=version(body.expectedVersion,0);if(expected!==prior.assignment.version)conflict();
-  await admitBo();
-  return ok(await store.saveAssignment(centerId,runningClassId,body.itemIds as string[],expected,{userId:current.userId,changedAt:new Date().toISOString()},[commitGuard(env.DB,current.userId,centerId,true)]));
+  return ok(await store.saveAssignment(centerId,runningClassId,body.itemIds as string[],expected,{userId:current.userId,changedAt:new Date().toISOString()},[commitGuard(env.DB,current.userId,centerId,true)],prior));
  }catch(error){
   if(error instanceof OpeningChecklistError){
    if(error.code==="CHECKLIST_CLASS_SCOPE_INVALID")missing();

@@ -15,6 +15,7 @@ import type {
   AccessPrincipal,
   AccessResourceContext,
   AccessScopeType,
+  EffectiveGrant,
   StaffMemberAccessProof,
   TeamSurface,
   VerifiedAccessIdentity,
@@ -26,9 +27,36 @@ import { expandFounderManagerBinding } from "../infrastructure/d1/founder-manage
 
 export class AccessService {
   private readonly repository: AccessRepository;
+  private readonly memoizeReads: boolean;
+  private readonly userStateCache = new Map<string, Promise<{ staffMemberId: string | null; status: string } | null>>();
+  private readonly effectiveGrantsCache = new Map<string, Promise<EffectiveGrant[]>>();
 
-  constructor(private readonly db: D1Database) {
+  constructor(private readonly db: D1Database, options?: { memoizeReads?: boolean }) {
     this.repository = new AccessRepository(db);
+    this.memoizeReads = options?.memoizeReads === true;
+  }
+
+  private getUserStateMemo(userId: CanonicalId<"access_user">) {
+    if (!this.memoizeReads) return this.repository.getUserState(userId);
+    let pending = this.userStateCache.get(userId);
+    if (!pending) {
+      pending = this.repository.getUserState(userId);
+      this.userStateCache.set(userId, pending);
+      pending.catch(() => { this.userStateCache.delete(userId); });
+    }
+    return pending;
+  }
+
+  private listEffectiveGrantsMemo(userId: CanonicalId<"access_user">, at?: string) {
+    if (!this.memoizeReads) return this.repository.listEffectiveGrants(userId, at ?? new Date().toISOString());
+    const cacheKey = at === undefined ? userId : `${userId}\0${at}`;
+    let pending = this.effectiveGrantsCache.get(cacheKey);
+    if (!pending) {
+      pending = this.repository.listEffectiveGrants(userId, at ?? new Date().toISOString());
+      this.effectiveGrantsCache.set(cacheKey, pending);
+      pending.catch(() => { this.effectiveGrantsCache.delete(cacheKey); });
+    }
+    return pending;
   }
 
   async resolvePrincipal(identity: VerifiedAccessIdentity, boundAt = new Date().toISOString()): Promise<AccessPrincipal> {
@@ -56,7 +84,7 @@ export class AccessService {
   }
 
   async validatePrincipal(principal: AccessPrincipal): Promise<AccessPrincipal> {
-    const state = await this.repository.getUserState(principal.userId);
+    const state = await this.getUserStateMemo(principal.userId);
     if (!state) principalUnknown();
     if (state.status !== "active") userInactive();
     const linkedStaffMemberId = state.staffMemberId ? parseCanonicalId<"staff_member">(state.staffMemberId) : null;
@@ -164,9 +192,9 @@ export class AccessService {
     surface: TeamSurface,
     resource: AccessResourceContext,
     staffMemberProof: StaffMemberAccessProof | null = null,
-    at = new Date().toISOString(),
+    at?: string,
   ): Promise<void> {
-    const grants = await this.repository.listEffectiveGrants(principal.userId, at);
+    const grants = await this.listEffectiveGrantsMemo(principal.userId, at);
     const decision = evaluateSurfaceEntitlement(principal, surface, resource, grants, staffMemberProof);
     if (!decision.allowed) {
       throw new DomainError({
@@ -182,9 +210,9 @@ export class AccessService {
   async authorizeSurfaceEntry(
     principal: AccessPrincipal,
     surface: "BO",
-    at = new Date().toISOString(),
+    at?: string,
   ): Promise<void> {
-    const grants = await this.repository.listEffectiveGrants(principal.userId, at);
+    const grants = await this.listEffectiveGrantsMemo(principal.userId, at);
     const decision = evaluateBoSurfaceEntryEntitlement(grants);
     if (!decision.allowed) {
       throw new DomainError({
@@ -201,9 +229,9 @@ export class AccessService {
   async authorizeFeatureEntry(
     principal: AccessPrincipal,
     permissionKey: string,
-    at = new Date().toISOString(),
+    at?: string,
   ): Promise<void> {
-    const grants = await this.repository.listEffectiveGrants(principal.userId, at);
+    const grants = await this.listEffectiveGrantsMemo(principal.userId, at);
     const decision = evaluateFeatureEntryAuthorization(permissionKey, grants);
     if (!decision.allowed) {
       throw new DomainError({
@@ -220,9 +248,9 @@ export class AccessService {
     principal: AccessPrincipal,
     permissionKey: string,
     resource: AccessResourceContext,
-    at = new Date().toISOString(),
+    at?: string,
   ): Promise<void> {
-    const grants = await this.repository.listEffectiveGrants(principal.userId, at);
+    const grants = await this.listEffectiveGrantsMemo(principal.userId, at);
     const decision = evaluateFeatureAuthorization(principal, permissionKey, resource, grants);
     if (!decision.allowed) {
       throw new DomainError({
@@ -241,9 +269,9 @@ export class AccessService {
     permissionKeys: readonly string[],
     resources: readonly AccessResourceContext[],
     staffMemberProof: StaffMemberAccessProof | null = null,
-    at = new Date().toISOString(),
+    at?: string,
   ): Promise<boolean[]> {
-    const grants = await this.repository.listEffectiveGrants(principal.userId, at);
+    const grants = await this.listEffectiveGrantsMemo(principal.userId, at);
     return resources.map((resource) =>
       evaluateSurfaceEntitlement(principal, surface, resource, grants, staffMemberProof).allowed
       && permissionKeys.some((permissionKey) => evaluateFeatureAuthorization(principal, permissionKey, resource, grants).allowed),
@@ -276,12 +304,12 @@ export class AccessService {
     await this.authorize(principal, permissionKey, { targetStaffMemberId }, at);
   }
 
-  async getAuthorizedCenterScope(principal: AccessPrincipal, permissionKey: string, at = new Date().toISOString()): Promise<{ global: boolean; centerIds: CanonicalId<"center">[] }> {
+  async getAuthorizedCenterScope(principal: AccessPrincipal, permissionKey: string, at?: string): Promise<{ global: boolean; centerIds: CanonicalId<"center">[] }> {
     const definition = getPermissionDefinition(permissionKey);
     if (!definition) {
       throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "This action is not permitted", category: "forbidden", httpStatus: 403, details: { permissionKey, reason: "PERMISSION_UNKNOWN" } });
     }
-    const grants = (await this.repository.listEffectiveGrants(principal.userId, at))
+    const grants = (await this.listEffectiveGrantsMemo(principal.userId, at))
       .filter((grant) => grant.permissionKey === permissionKey && definition.allowedScopes.includes(grant.scopeType));
     if (grants.some((grant) => grant.scopeType === "GLOBAL" && grant.scopeId === null)) return { global: true, centerIds: [] };
     const centerIds = [...new Set(grants.filter((grant) => grant.scopeType === "CENTER" && grant.scopeId !== null).map((grant) => parseCanonicalId<"center">(grant.scopeId!)))];
@@ -294,7 +322,7 @@ export class AccessService {
   async getAuthorizedBoFeatureCenterScope(
     principal: AccessPrincipal,
     permissionKey: string,
-    at = new Date().toISOString(),
+    at?: string,
   ): Promise<{ global: boolean; centerIds: CanonicalId<"center">[] }> {
     const [boScope, featureScope] = await Promise.all([
       this.getAuthorizedCenterScope(principal, "team.bo.access", at),
@@ -320,11 +348,11 @@ export class AccessService {
     principal: AccessPrincipal,
     resource: AccessResourceContext,
     staffMemberProof: StaffMemberAccessProof | null = null,
-    at = new Date().toISOString(),
+    at?: string,
     menuScope?: AccessResourceContext,
   ): Promise<{ tos: boolean; bo: boolean; permissionKeys: string[];
     boMenu?:{centerId:string;guests:boolean;posts:boolean;workshop:boolean;audit:boolean} }> {
-    const grants = await this.repository.listEffectiveGrants(principal.userId, at);
+    const grants = await this.listEffectiveGrantsMemo(principal.userId, at);
     const tos = evaluateSurfaceEntitlement(principal, "TOS", resource, grants, staffMemberProof).allowed;
     const bo = evaluateSurfaceEntitlement(principal, "BO", resource, grants, staffMemberProof).allowed;
     // Hints can skip denied list probes. Never use them to admit a read or write.
