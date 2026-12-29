@@ -17,7 +17,7 @@ type Command={world:CanonicalId<"pinoria_world_instance">;worldVersion:number;ve
  | {kind:"harvest";slot:string}
  | {kind:"lock";slot:string;locked:boolean}
  | {kind:"formation";expectedFormation:number;desired:{lane:number;expertId:string}[]} | {kind:"arrival";visit:string});
-type Access={actorId:string;centerId:string;selfId:string;surface:"BO"|"TOS"|"PRESENCE";role:"Manager"|"Founder"|"PA";activity:boolean;windowId?:string;visit?:string;arrivalMs?:number};
+type Access={actorId:string;centerId:string;selfId:string;surface:"BO"|"TOS"|"PRESENCE";role:"Manager"|"Founder"|"PA";activity:boolean;windowId?:string|undefined;visit?:string;arrivalMs?:number};
 function check(ok:unknown):asserts ok {if(!ok)throw new Error("GARDEN_INVALID_OR_DENIED");}
 const slot=(s:string)=>/^[1-4][.][1-5]$/.test(s);
 export async function executeGardenLifecycle(db:D1Database,ctx:RequestContext,s:AvatarWorldSubject,c:Command,
@@ -33,9 +33,10 @@ export async function executeGardenLifecycle(db:D1Database,ctx:RequestContext,s:
    check(a.surface==="PRESENCE"&&c.visit&&a.visit===c.visit&&a.arrivalMs!==undefined&&a.arrivalMs<=now);
    at=a.arrivalMs;
  }else{
-   check((c.kind==="formation"||slot(c.slot))&&(bo||(a.surface==="TOS"&&a.role==="PA"&&a.activity)));
+   const stationPa=a.surface==="TOS"&&a.role==="PA";
+   check((c.kind==="formation"||slot(c.slot))&&(bo||stationPa));
    if(c.kind==="lock")check(bo&&typeof c.locked==="boolean");
-   else check(a.activity&&a.windowId);
+   else if(!stationPa||a.windowId)check(a.activity&&a.windowId);
  }
  const current=await resolveAvatarWorldLearner(db,s.selfId,s.centerId);
  check(current.studentProfileId===s.studentProfileId&&current.personId===s.personId&&current.selfVersion===s.selfVersion&&current.affiliationVersion===s.affiliationVersion);
@@ -46,7 +47,7 @@ export async function executeGardenLifecycle(db:D1Database,ctx:RequestContext,s:
    if(!r)return null;
    // The insert trigger checks new actions. Replays must still belong to the
    // same live activity, even after BO replaces or closes a window.
-   if(a.surface==="TOS"){
+   if(a.surface==="TOS"&&a.windowId){
      const active=await db.prepare(`
        SELECT 1 AS active FROM pinoria_garden_windows w
        WHERE w.id=? AND w.center_id=? AND w.enabled=1

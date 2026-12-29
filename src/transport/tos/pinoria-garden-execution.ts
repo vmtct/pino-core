@@ -12,7 +12,7 @@ import {ErrorCode} from "../../platform/errors/error-codes";
 import type {BoAccessRequest} from "../bo/bo-transport";
 
 type Action="pot"|"plant"|"replace"|"swap"|"harvest"|"formation";
-type Scope={centerId:string;selfId:string;world:string;windowId:string;kind:Action};
+type Scope={centerId:string;selfId:string;world:string;windowId?:string|undefined;kind:Action};
 type VerifyAssignment=(principal:AccessPrincipal,scope:Readonly<Scope>)=>Promise<Scope & {
  actorId:string;role:"PA";surface:"TOS";assigned:boolean
 }>;
@@ -38,7 +38,7 @@ export async function dispatchPaGarden(db:D1Database,ctx:RequestContext,principa
  if(kind==="swap")allowed.push("to");
  if(Object.keys(b).some(k=>!allowed.includes(k))||!key||key.length>160||typeof b.reason!=="string"||!b.reason.trim()||b.reason.length>1000)invalid();
  const centerId=id<"center">(request.resource.centerId),selfId=id<"pinoria_self">(route[1]),world=id<"pinoria_world_instance">(route[2]);
- const windowId=id<"garden_window">(b.windowId);
+ const windowId=b.windowId===undefined?undefined:id<"garden_window">(b.windowId);
  const base={world,worldVersion:positive(b.worldVersion),version:positive(b.version),key,reason:b.reason.trim()};
  let command:Parameters<typeof executeGardenLifecycle>[3];
  if(kind==="formation"){
@@ -61,7 +61,7 @@ export async function dispatchPaGarden(db:D1Database,ctx:RequestContext,principa
   const a=await verify(principal,target);
   if(!a||a.assigned!==true||a.role!=="PA"||a.surface!=="TOS"||a.actorId!==principal.userId||
     a.centerId!==centerId||a.selfId!==selfId||a.world!==world||a.windowId!==windowId||a.kind!==kind)denied();
-  return {...a,activity:true};
+  return {...a,activity:windowId!==undefined};
  }
  await authorize();
  const subject=await resolveAvatarWorldLearner(db,selfId,centerId);
@@ -79,16 +79,19 @@ export async function dispatchPaGarden(db:D1Database,ctx:RequestContext,principa
 
 export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestContext,access:AccessService,
  principal:AccessPrincipal,proof:StaffMemberAccessProof|null,request:Pick<BoAccessRequest,"method"|"path"|"body"|"idempotencyKey">){
- const rosterPath=/^pinoria\/garden\/students\/([^/]+)\/snapshot$/.exec(request.path);
- if(ctx.environment!=="staging"||(!rosterPath&&!/^pinoria\/garden\/learners\/[^/]+\/worlds\/[^/]+\/(?:execute|snapshot)$/.test(request.path)))return null;
+ const gardenPath=request.path.replace(/^\/+|\/+$/g,"");
+ const rosterPath=/^pinoria\/garden\/students\/([^/]+)\/snapshot$/.exec(gardenPath);
+ if(ctx.environment!=="staging"||(!rosterPath&&!/^pinoria\/garden\/learners\/[^/]+\/worlds\/[^/]+\/(?:execute|snapshot)$/.test(gardenPath)))return null;
  if(!request.body||typeof request.body!=="object"||Array.isArray(request.body))invalid();
  const {centerId:rawCenter,runningClassId:rawClass,teachingContextKey,...body}=request.body as Record<string,unknown>;
- const centerId=id<"center">(rawCenter),runningClassId=id<"running_class">(rawClass);
- if(typeof teachingContextKey!=="string"||!teachingContextKey.trim())invalid();
- if(request.path.endsWith("/snapshot")){
+ const centerId=id<"center">(rawCenter);
+ const stationMode=rawClass===undefined&&teachingContextKey===undefined;
+ const runningClassId=stationMode?null:id<"running_class">(rawClass);
+ if(!stationMode&&(typeof teachingContextKey!=="string"||!teachingContextKey.trim()))invalid();
+ if(gardenPath.endsWith("/snapshot")){
   if(request.method!=="POST"||Object.keys(body).length)invalid();
   if(ctx.actor?.actorType!=="user"||ctx.actor.support||principal.userId!==ctx.actor.actorId||principal.externalProvider!=="local_password")denied();
-  const parts=request.path.split("/");
+  const parts=gardenPath.split("/");
   const student=rosterPath?id<"student_profile">(rosterPath[1]):null;
   const targets=student?await db.prepare(`SELECT g.self_id,i.id FROM pinoria_world_instances i
     JOIN pinoria_garden_instances g ON g.world_instance_id=i.id
@@ -98,8 +101,9 @@ export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestCon
   if(targets&&targets.results.length!==1)denied();
   const selfId=id<"pinoria_self">(targets?targets.results[0]!.self_id:parts[3]);
   const world=id<"pinoria_world_instance">(targets?targets.results[0]!.id:parts[5]);
-  const duty=await gardenClassResponsibility(db,access,principal,proof,{centerId,runningClassId,teachingContextKey,selfId});
-  if(duty!=="TEACHER"&&duty!=="TEACHING_ASSISTANT")denied();
+  if(stationMode){await access.authorizeGardenPaActor(principal,centerId,proof);}
+  else{const duty=await gardenClassResponsibility(db,access,principal,proof,{centerId,runningClassId:runningClassId!,teachingContextKey:teachingContextKey as string,selfId});
+  if(duty!=="TEACHER"&&duty!=="TEACHING_ASSISTANT")denied();}
   const now=Date.now();
   const rows=await db.prepare(`SELECT g.version,i.version AS worldVersion,w.id AS windowId,
     json_extract(r.config,'$.actions') AS actions,
@@ -137,39 +141,42 @@ export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestCon
     FROM pinoria_garden_instances g JOIN pinoria_world_instances i ON i.id=g.world_instance_id
     JOIN pinoria_garden_templates t ON t.world_id=i.world_id AND t.status='ACTIVE'
     JOIN (${eligibleAvatarWorldLearnerSql}) l ON l.student_profile_id=i.student_profile_id AND l.scope_count=1
-    JOIN pinoria_garden_windows w ON w.center_id=? AND w.enabled=1
-    JOIN pinoria_garden_root_versions r ON r.root_id=w.root_id AND r.version=w.revision
-    WHERE i.id=? AND (? IS NULL OR i.student_profile_id=?) AND i.status='LIVE' AND g.self_id=? AND w.start_ms<=? AND (w.end_ms IS NULL OR ?<w.end_ms)
-    AND EXISTS(SELECT 1 FROM pinoria_garden_published_roots p WHERE p.root_id=w.root_id AND p.kind='ACTIVITY')
-    AND NOT EXISTS(SELECT 1 FROM pinoria_garden_windows n WHERE n.center_id=w.center_id AND n.root_id=w.root_id AND n.version>w.version)
-    ORDER BY w.id`).bind(selfId,centerId,centerId,world,student,student,selfId,now,now)
+    LEFT JOIN pinoria_garden_windows w ON w.center_id=? AND w.enabled=1
+     AND w.start_ms<=? AND (w.end_ms IS NULL OR ?<w.end_ms)
+     AND EXISTS(SELECT 1 FROM pinoria_garden_published_roots p WHERE p.root_id=w.root_id AND p.kind='ACTIVITY')
+     AND NOT EXISTS(SELECT 1 FROM pinoria_garden_windows n WHERE n.center_id=w.center_id AND n.root_id=w.root_id AND n.version>w.version)
+    LEFT JOIN pinoria_garden_root_versions r ON r.root_id=w.root_id AND r.version=w.revision
+    WHERE i.id=? AND (? IS NULL OR i.student_profile_id=?) AND i.status='LIVE' AND g.self_id=?
+    ORDER BY w.id`).bind(selfId,centerId,centerId,now,now,world,student,student,selfId)
     .all<{version:number;worldVersion:number;windowId:string;lanes:string;experts:string;formation:string|null;potStock:string;pots:string|null;slots:string;actions:string;seeds:string;plants:string|null}>();
   const first=rows.results[0];
   if(!first)denied();
   const plants=JSON.parse(first.plants??"{}") as Record<string,{id:string;seed:string;locked:boolean;ready:number;lifecycle:string}>;
 
-  const windows=rows.results.map(w=>({windowId:w.windowId,actions:JSON.parse(w.actions) as string[]}));
-  const harvestAllowed=windows.some(w=>w.actions.includes("harvest"));
+  const windows=rows.results.filter(w=>w.windowId&&w.actions).map(w=>({windowId:w.windowId,actions:JSON.parse(w.actions) as string[]}));
+  if(!stationMode&&!windows.length)denied();
+  const harvestAllowed=stationMode||windows.some(w=>w.actions.includes("harvest"));
   const placements=Object.entries(plants).map(([slot,p])=>({slot,id:p.id,seed:p.seed,locked:p.locked,ready:p.ready,
     canHarvest:harvestAllowed&&!p.locked&&p.lifecycle==="single"&&now>=p.ready}));
-  const team=windows.some(w=>w.actions.includes("formation"))?{
+  const team=stationMode||windows.some(w=>w.actions.includes("formation"))?{
     unlocked:(JSON.parse(first.lanes) as number[]).sort((a,b)=>a-b),
     experts:JSON.parse(first.experts) as {id:string;name:string}[],
     formation:first.formation?JSON.parse(first.formation) as {version:number;lanes:{lane:number;expertId:string;level:number}[]}:{version:0,lanes:[]}
   }:null;
-  const potAllowed=windows.some(w=>w.actions.includes("pot"));
+  const potAllowed=stationMode||windows.some(w=>w.actions.includes("pot"));
   const potStock=potAllowed?JSON.parse(first.potStock) as {itemId:string;name:string;quantity:number;revision:number}[]:[];
   const pots=potAllowed?JSON.parse(first.pots??"{}") as Record<string,{itemId:string;revision:number}>:{};
   const emptySlots=(JSON.parse(first.slots) as string[]).filter(slot=>!plants[slot]).sort();
-  const seeds=windows.some(w=>w.actions.includes("plant")||w.actions.includes("replace"))?
+  const seeds=stationMode||windows.some(w=>w.actions.includes("plant")||w.actions.includes("replace"))?
     JSON.parse(first.seeds) as {itemId:string;name:string;quantity:number;revision:number}[]:[];
   return {status:200,body:{data:{team,potStock,pots,emptySlots,seeds,selfId,worldInstanceId:world,version:first.version,worldVersion:first.worldVersion,windows,placements}}};
  }
- return dispatchPaGarden(db,ctx,principal,{...request,resource:{centerId},body},async(user,scope)=>{
-  const duty=await gardenClassResponsibility(db,access,user,proof,{
-   centerId,runningClassId,teachingContextKey,selfId:id<"pinoria_self">(scope.selfId)
+ return dispatchPaGarden(db,ctx,principal,{...request,path:gardenPath,resource:{centerId},body},async(user,scope)=>{
+  if(stationMode){await access.authorizeGardenPaActor(user,centerId,proof);}
+  else{const duty=await gardenClassResponsibility(db,access,user,proof,{
+   centerId,runningClassId:runningClassId!,teachingContextKey:teachingContextKey as string,selfId:id<"pinoria_self">(scope.selfId)
   });
-  if(duty!=="TEACHER"&&duty!=="TEACHING_ASSISTANT")denied();
+  if(duty!=="TEACHER"&&duty!=="TEACHING_ASSISTANT")denied();}
   return {...scope,actorId:user.userId,role:"PA",surface:"TOS",assigned:true};
  },true);
 }
