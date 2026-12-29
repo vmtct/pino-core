@@ -1,4 +1,4 @@
-/** PAP-2733 / PAP-3153: isolated draft transport candidate. NOT mounted.
+/** PAP-2733 / PAP-3153: TOS draft transport for development and Staging only.
  * An admitted service-to-service caller must derive principal and surface
  * from verified server-side context. These values must never be read from JSON.
  */

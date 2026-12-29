@@ -35,6 +35,18 @@ const bind=(surface,name,pin,acl)=>{
       capabilitiesForThisOperation:{bulkWrite:false,jsonImport:false,jsonExport:false}});
   };
 };
+// PAP-2733: tos-transport.ts, development/Staging only. Team UI integration pending.
+{
+ const view='TOS + active assigned leader + explicit CENTER quote.operator.view';
+ const manage='TOS + active assigned leader + explicit CENTER quote.operator.draft.manage';
+ const quote=bind('tos','quote-draft-transport-candidate','ccbb6773067125332f5569c3de348db26fd6cd50',view);
+ const root='acquisition/quote-drafts',draft=['intentId!','recipient!','draft!'];
+ quote(root,['limit=50 (1-100)'],'Scoped draft summaries');
+ quote(root+'/{id}',['id UUIDv7!'],'Private scoped draft');
+ quote(root,draft,'Created or recovered draft summary',manage,'POST');
+ quote(root+'/recover',draft,'Exact intent recovery only',manage,'POST');
+ quote(root+'/{id}',['id UUIDv7!','expectedRevision!','recipient!','draft!'],'Updated draft summary',manage,'PATCH');
+}
 const page=['limit=50','offset=0'], filters=[...page,'search','status','level','pathProgramId','category'];
 const catalog='catalog.learning.view';
 const mission='learning/missions';

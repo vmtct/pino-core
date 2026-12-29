@@ -88,3 +88,13 @@ test('candidate fails closed for Production, wrong surface, forged subject, supp
  const staging={context:{...f.context,environment:'staging'},scope:{...f.scope,mode:'staging'}};
  assert.equal((await f.dispatch('GET','',undefined,staging)).status,200);
 });
+test('Quote registry is Center-only, TOS-only and draft-only',async()=>{
+ const {getPermissionDefinition}=await import('../src/modules/access-control/domain/permission-registry.ts');
+ for(const [key,kind] of [['view','read'],['draft.manage','mutation']]){
+  const permission=getPermissionDefinition('quote.operator.'+key);
+  assert.deepEqual(permission.allowedScopes,['CENTER']);
+  assert.equal(permission.surfaceApplicability,'TOS');
+  assert.equal(permission.accessKind,kind);
+ }
+ for(const action of ['send','issue','revoke','archive'])assert.equal(getPermissionDefinition('quote.operator.'+action),null);
+});
