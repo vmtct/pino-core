@@ -19,11 +19,11 @@ export async function dispatchHouseAds(env:Env, request:FounderRequest, principa
   access:Pick<AccessService,"authorizeFounderHo"|"hasFounderCenterAuthority"|"authorizeSurface"|"authorize">,
   caller: {surface:"HO"} | {surface:"TOS";proof:StaffMemberAccessProof|null;support:boolean}
 ):Promise<FounderResponse|null> {
-  const match = /^pinoria\/tv-ads\/house\/(head|publish|withdraw|rollback|next|start|finish)$/.exec(request.path.replace(/^\/+|\/+$/g, ""));
+  const match = /^pinoria\/tv-ads\/house\/(head|publish|withdraw|rollback|next|media|start|finish)$/.exec(request.path.replace(/^\/+|\/+$/g, ""));
   if (!match) return null;
   const action = match[1]!;
   const admin = ["head","publish","withdraw","rollback"].includes(action);
-  const method = ["head","next"].includes(action) ? "GET" : "POST";
+  const method = ["head","next","media"].includes(action) ? "GET" : "POST";
   if (env.APP_ENV !== "staging" || admin !== (caller.surface === "HO") || request.method.toUpperCase() !== method) denied();
   const body = bodyOf(request.body);
   const instance = parseHouseAmbientInstanceRef(body.policyRef);
@@ -40,12 +40,14 @@ export async function dispatchHouseAds(env:Env, request:FounderRequest, principa
         caller.proof.staffMemberId !== principal.staffMemberId) denied();
     await access.authorizeSurface(principal,"TOS",{centerId},caller.proof);
     await access.authorize(principal,"pinoria.tv.published.view",{centerId});
-    if (action !== "next") await access.authorize(principal,"pinoria.tv.ads.receipt",{centerId});
+    if (action !== "next" && action !== "media") await access.authorize(principal,"pinoria.tv.ads.receipt",{centerId});
   }
   if (!await env.DB.prepare("SELECT 1 FROM centers WHERE id=? AND status='active' LIMIT 1").bind(centerId).first()) denied();
   const policy = await readHouseAmbientInstance(new PinoriaTvProjectionPolicyService(env.DB),
     new PinoriaTvLogicalVisibilityService(env.DB),body.policyRef,centerId);
   const store = new HouseAdStore(env.MEDIA,policy);
-  const data = admin ? await store.manage(action,body,principal.userId) : await store.playback(action,body);
+  const data = admin ? await store.manage(action,body,principal.userId)
+    : action === "media" ? await store.mediaChunk(body)
+      : await store.playback(action,body);
   return {status:200,body:{data},requestId:createRequestContext(env.APP_ENV).requestId};
 }
