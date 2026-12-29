@@ -98,6 +98,7 @@ jobs:
           node --test scripts/staging-cd-guard.node-test.mjs scripts/pap2484-checklist-cd-guard.node-test.mjs scripts/pap2484-checklist-cutover-preflight.node-test.mjs scripts/pap1574-guest-cd-guard.node-test.mjs scripts/pap872-photo-lifecycle-cd-guard.node-test.mjs scripts/pap872-photo-lifecycle-receipt.node-test.mjs scripts/pap872-photo-lifecycle-receipt-cli.node-test.mjs scripts/pap872-photo-lifecycle-provider-evidence.node-test.mjs
       - name: Snapshot current active staging Worker
         env:
+          GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         shell: bash
         run: |
