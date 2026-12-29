@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {QuoteLeaderAdmission,QUOTE_TOS_DRAFT_PERMISSIONS,quoteLeaderWriteFence} from '../src/modules/workforce/application/quote-leader-admission.ts';
+import {QuoteRecipientAdmission,quoteRecipientWriteFence} from '../src/modules/identity/application/quote-recipient-admission.ts';
+import {QUOTE_DRAFT_PERMISSION_COMMIT_PREDICATE} from '../src/modules/access-control/application/quote-draft-commit-fence.ts';
 const id=n=>('01800000-0000-7000-8000-'+String(n).padStart(12,'0'));
 const schema=`CREATE TABLE access_users(id TEXT,staff_member_id TEXT,status TEXT);
 CREATE TABLE workforce_staff_members(id TEXT,status TEXT);
@@ -75,3 +77,44 @@ for(const [label,change] of [
  }finally{f.close()}
 });
 test('read admission cannot be converted to a write fence',async()=>{const f=fixture();try{const s=await f.service.require(f.principal(),'read',id(3));assert.throws(()=>quoteLeaderWriteFence(s),e=>e.httpStatus===403)}finally{f.close()}});
+
+test('one synthetic quote write composes current action ACL, exact active leadership and recipient relation',async()=>{
+ const f=fixture();try{
+  f.sql.exec([
+   'CREATE TABLE access_role_assignments(user_id TEXT,role_id TEXT,scope_type TEXT,scope_id TEXT,status TEXT,effective_from TEXT,effective_until TEXT);',
+   'CREATE TABLE access_roles(id TEXT,role_key TEXT,role_type TEXT,status TEXT);CREATE TABLE access_role_permissions(role_id TEXT,permission_id TEXT);CREATE TABLE access_permissions(id TEXT,permission_key TEXT);',
+   'CREATE TABLE parent_user_identity_view(id TEXT,status TEXT);CREATE TABLE parent_center_affiliations(parent_user_id TEXT,center_id TEXT,status TEXT);',
+   'CREATE TABLE guardian_relationships(parent_user_id TEXT,student_id TEXT,status TEXT,effective_from TEXT,effective_until_exclusive TEXT);CREATE TABLE student_profiles(id TEXT,status TEXT);CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT);',
+   'CREATE TABLE subscriptions(id TEXT,student_profile_id TEXT,lifecycle TEXT);CREATE TABLE enrollments(subscription_id TEXT,running_class_id TEXT,effective_from_local_date TEXT,effective_until_exclusive_local_date TEXT);CREATE TABLE running_classes(id TEXT,center_id TEXT);',
+   'CREATE TABLE synthetic_quote_intents(id TEXT PRIMARY KEY,center_id TEXT NOT NULL);'
+  ].join(''));
+  f.exec("INSERT INTO access_permissions VALUES('quote','quote.operator.draft.manage')");
+  f.exec("INSERT INTO access_roles VALUES('pa','pa','system','active')");
+  f.exec("INSERT INTO access_role_permissions VALUES('pa','quote')");
+  const clock=()=>new Date('2026-12-29T00:00:00.000Z');
+  const commands=[];
+  for(const o of [0,20]){
+   const actor=f.principal(o),c=id(3+o),parent=id(11+o),learner=id(12+o);
+   f.exec("INSERT INTO access_role_assignments VALUES(?,'pa','CENTER',?,'active','2000-01-01T00:00:00.000Z',NULL)",actor.userId,c);
+   f.exec("INSERT INTO parent_user_identity_view VALUES(?,'ACTIVE')",parent);
+   f.exec("INSERT INTO student_profiles VALUES(?,'ACTIVE')",learner);
+   f.exec("INSERT INTO guardian_relationships VALUES(?,?,'ACTIVE','2000-01-01T00:00:00.000Z',NULL)",parent,learner);
+   f.exec('INSERT INTO student_center_affiliations VALUES(?,?)',learner,c);
+   const scope=await f.service.require(actor,'create',c), wf=quoteLeaderWriteFence(scope);
+   const recipientDb={prepare:q=>({bind:(...args)=>({first:async()=>f.sql.prepare(q).get(...args)??null})})};
+   const recipient=await new QuoteRecipientAdmission(recipientDb,f.service,clock).resolve(actor,c,{mode:'EXISTING_PARENT_EXISTING_LEARNER',parentId:parent,learnerId:learner});
+   const rf=quoteRecipientWriteFence(recipient,c,clock());
+   commands.push(key=>f.exec('INSERT INTO synthetic_quote_intents SELECT ?,? WHERE '+QUOTE_DRAFT_PERMISSION_COMMIT_PREDICATE+' AND '+wf.sql+' AND '+rf.sql,key,c,actor.userId,c,...wf.bindings,...rf.bindings).changes);
+  }
+  assert.equal(commands[0]('valid-a'),1);assert.equal(commands[1]('valid-b'),1);
+  f.exec("UPDATE access_role_assignments SET status='revoked' WHERE user_id=?",id(1));
+  assert.equal(commands[0]('revoked'),0);assert.equal(commands[1]('disjoint'),1);
+  f.exec("UPDATE access_role_assignments SET status='active' WHERE user_id=?",id(1));
+  f.exec("UPDATE guardian_relationships SET status='INACTIVE' WHERE parent_user_id=?",id(11));
+  assert.equal(commands[0]('guardian-revoked'),0);
+  f.exec("UPDATE guardian_relationships SET status='ACTIVE' WHERE parent_user_id=?",id(11));
+  f.exec("UPDATE workforce_timekeeping_sessions SET status='CLOSED' WHERE id=?",id(4));
+  assert.equal(commands[0]('checkout'),0);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM synthetic_quote_intents').get().n,3);
+ }finally{f.close()}
+});
