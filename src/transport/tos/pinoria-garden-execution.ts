@@ -79,18 +79,19 @@ export async function dispatchPaGarden(db:D1Database,ctx:RequestContext,principa
 
 export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestContext,access:AccessService,
  principal:AccessPrincipal,proof:StaffMemberAccessProof|null,request:Pick<BoAccessRequest,"method"|"path"|"body"|"idempotencyKey">){
- const rosterPath=/^pinoria\/garden\/students\/([^/]+)\/snapshot$/.exec(request.path);
- if(ctx.environment!=="staging"||(!rosterPath&&!/^pinoria\/garden\/learners\/[^/]+\/worlds\/[^/]+\/(?:execute|snapshot)$/.test(request.path)))return null;
+ const gardenPath=request.path.replace(/^\/+|\/+$/g,"");
+ const rosterPath=/^pinoria\/garden\/students\/([^/]+)\/snapshot$/.exec(gardenPath);
+ if(ctx.environment!=="staging"||(!rosterPath&&!/^pinoria\/garden\/learners\/[^/]+\/worlds\/[^/]+\/(?:execute|snapshot)$/.test(gardenPath)))return null;
  if(!request.body||typeof request.body!=="object"||Array.isArray(request.body))invalid();
  const {centerId:rawCenter,runningClassId:rawClass,teachingContextKey,...body}=request.body as Record<string,unknown>;
  const centerId=id<"center">(rawCenter);
  const stationMode=rawClass===undefined&&teachingContextKey===undefined;
  const runningClassId=stationMode?null:id<"running_class">(rawClass);
  if(!stationMode&&(typeof teachingContextKey!=="string"||!teachingContextKey.trim()))invalid();
- if(request.path.endsWith("/snapshot")){
+ if(gardenPath.endsWith("/snapshot")){
   if(request.method!=="POST"||Object.keys(body).length)invalid();
   if(ctx.actor?.actorType!=="user"||ctx.actor.support||principal.userId!==ctx.actor.actorId||principal.externalProvider!=="local_password")denied();
-  const parts=request.path.split("/");
+  const parts=gardenPath.split("/");
   const student=rosterPath?id<"student_profile">(rosterPath[1]):null;
   const targets=student?await db.prepare(`SELECT g.self_id,i.id FROM pinoria_world_instances i
     JOIN pinoria_garden_instances g ON g.world_instance_id=i.id
@@ -170,7 +171,7 @@ export async function dispatchGardenPasswordRequest(db:D1Database,ctx:RequestCon
     JSON.parse(first.seeds) as {itemId:string;name:string;quantity:number;revision:number}[]:[];
   return {status:200,body:{data:{team,potStock,pots,emptySlots,seeds,selfId,worldInstanceId:world,version:first.version,worldVersion:first.worldVersion,windows,placements}}};
  }
- return dispatchPaGarden(db,ctx,principal,{...request,resource:{centerId},body},async(user,scope)=>{
+ return dispatchPaGarden(db,ctx,principal,{...request,path:gardenPath,resource:{centerId},body},async(user,scope)=>{
   if(stationMode){await access.authorizeGardenPaActor(user,centerId,proof);}
   else{const duty=await gardenClassResponsibility(db,access,user,proof,{
    centerId,runningClassId:runningClassId!,teachingContextKey:teachingContextKey as string,selfId:id<"pinoria_self">(scope.selfId)
