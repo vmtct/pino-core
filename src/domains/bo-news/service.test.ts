@@ -16,6 +16,7 @@ function makeInMemoryDb(): NewsDb {
 
   return {
     prepare(sql: string) {
+      const q = sql.replace(/\s+/g, " ");
       let args: unknown[] = [];
       const stmt = {
         bind(...values: unknown[]) {
@@ -23,33 +24,33 @@ function makeInMemoryDb(): NewsDb {
           return stmt;
         },
         first<T>(): Promise<T | null> {
-          if (sql.includes("FROM bo_news_briefings WHERE center_id = ? AND report_date = ?")) {
+          if (q.includes("FROM bo_news_briefings WHERE center_id = ? AND report_date = ?")) {
             const [centerId, reportDate] = args as [string, string];
             const found = [...briefings.values()].find(
               (r) => r.center_id === centerId && r.report_date === reportDate
             );
             return Promise.resolve((found ? { id: found.id } : null) as T | null);
           }
-          if (sql.includes("FROM bo_news_briefings WHERE id = ?")) {
+          if (q.includes("FROM bo_news_briefings WHERE id = ?")) {
             const [id] = args as [string];
             return Promise.resolve((briefings.get(id) ?? null) as T | null);
           }
           return Promise.resolve(null);
         },
         all<T>(): Promise<{ results?: T[] }> {
-          if (sql.includes("FROM bo_news_briefings")) {
+          if (q.includes("FROM bo_news_briefings")) {
             const rows = [...briefings.values()].filter((r) => args.includes(r.center_id));
             rows.sort((a, b) => b.report_date.localeCompare(a.report_date));
             return Promise.resolve({ results: rows as T[] });
           }
-          if (sql.includes("FROM bo_news_responses")) {
+          if (q.includes("FROM bo_news_responses")) {
             const rows = responses.filter((r) => args.includes(r.briefing_id));
             return Promise.resolve({ results: rows as T[] });
           }
           return Promise.resolve({ results: [] });
         },
         run(): Promise<unknown> {
-          if (sql.includes("INSERT INTO bo_news_briefings")) {
+          if (q.includes("INSERT INTO bo_news_briefings")) {
             const [
               id,
               center_id,
@@ -78,7 +79,7 @@ function makeInMemoryDb(): NewsDb {
               created_at: created_at!,
               updated_at: updated_at!,
             });
-          } else if (sql.includes("UPDATE bo_news_briefings") && sql.includes("blocks_json")) {
+          } else if (q.includes("UPDATE bo_news_briefings") && q.includes("blocks_json")) {
             const [code, source_ref, status, template_version, blocks_json, updated_by, updated_at, id] =
               args as string[];
             const cur = briefings.get(id!);
@@ -94,13 +95,13 @@ function makeInMemoryDb(): NewsDb {
                 updated_at: updated_at!,
               });
             }
-          } else if (sql.includes("UPDATE bo_news_briefings SET updated_by")) {
+          } else if (q.includes("UPDATE bo_news_briefings SET updated_by")) {
             const [updated_by, updated_at, id] = args as string[];
             const cur = briefings.get(id!);
             if (cur) {
               briefings.set(id!, { ...cur, updated_by: updated_by!, updated_at: updated_at! });
             }
-          } else if (sql.includes("INSERT INTO bo_news_responses")) {
+          } else if (q.includes("INSERT INTO bo_news_responses")) {
             const [
               id,
               briefing_id,
