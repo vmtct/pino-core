@@ -76,3 +76,12 @@ export class QuoteLeaderAdmission {
   return Object.freeze({...row,action});
  }
 }
+
+/** Read-only same-statement duty fence. Does not convert a read into write admission. */
+export function quoteLeaderReadFence(scope:QuoteLeaderScope):{sql:string;bindings:string[]} {
+ if(scope.action!=="list"&&scope.action!=="read")return denied();
+ return {
+  sql:"(SELECT COUNT(*)=1 AND COALESCE(SUM(CASE WHEN sessionId=? AND assignmentId=? AND responsibilityId=? AND workDate=? THEN 1 ELSE 0 END),0)=1 FROM ("+ACTIVE_SCOPE_SQL+"))",
+  bindings:[scope.sessionId,scope.assignmentId,scope.responsibilityId,scope.workDate,...activeScopeBindings(scope.userId,scope.staffMemberId,scope.centerId)],
+ };
+}

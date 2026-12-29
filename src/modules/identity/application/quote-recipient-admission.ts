@@ -94,3 +94,35 @@ export class QuoteRecipientAdmission{
   }
  }
 }
+
+/** Same-statement current recipient predicates. Use database time, not queued command time. */
+const commitClock=(q:string)=>q
+ .replaceAll("gr.effective_from<=?","gr.effective_from<=strftime('%Y-%m-%dT%H:%M:%fZ','now')")
+ .replaceAll("gr.effective_until_exclusive>?","gr.effective_until_exclusive>strftime('%Y-%m-%dT%H:%M:%fZ','now')")
+ .replaceAll("en.effective_from_local_date<=?","en.effective_from_local_date<=date('now','+7 hours')")
+ .replaceAll("en.effective_until_exclusive_local_date>?","en.effective_until_exclusive_local_date>date('now','+7 hours')");
+export function quoteRecipientCommitFence(recipient:Recipient,centerId:string):{sql:string;bindings:string[]} {
+ const exists=(q:string,...bindings:string[])=>({sql:"EXISTS ("+commitClock(q)+")",bindings});
+ switch(recipient.mode){
+  case "EXISTING_PARENT_EXISTING_LEARNER":return exists(pairQuery,recipient.parentId,recipient.learnerId,centerId,centerId);
+  case "EXISTING_PARENT_NEW_LEARNER":return exists(parentQuery,recipient.parentId,centerId,centerId,centerId);
+  case "INDEPENDENT_MYTIME":if("guestId" in recipient)return exists(adultGuestQuery,recipient.guestId,centerId);break;
+  case "NEW_PARENT_NEW_LEARNER":break;
+ }
+ return exists("SELECT 1 FROM centers WHERE id=? AND status='active'",centerId);
+}
+/** Correlated read/update check of the already stored, validated recipient. The fixed
+ * column expression is owned by this contract; never interpolate client SQL. */
+export function quoteStoredRecipientCommitFence(centerId:string):{sql:string;bindings:string[]} {
+ const j=(key:string)=>"json_extract(quotes.recipient_json,'$."+key+"')";
+ const pair=commitClock(pairQuery).replace("p.id=?", "p.id="+j("parentId")).replace("sp.id=?", "sp.id="+j("learnerId"));
+ const parent=commitClock(parentQuery).replace("p.id=?", "p.id="+j("parentId"));
+ const guest=adultGuestQuery.replace("g.id=?", "g.id="+j("guestId"));
+ const namePresent=(key:string)=>"(typeof("+j(key)+")='text' AND length(trim("+j(key)+")) BETWEEN 1 AND 120)";
+ return {sql:"(CASE "+j("mode")+
+  " WHEN 'EXISTING_PARENT_EXISTING_LEARNER' THEN EXISTS ("+pair+")"+
+  " WHEN 'EXISTING_PARENT_NEW_LEARNER' THEN "+namePresent("learnerName")+" AND EXISTS ("+parent+")"+
+  " WHEN 'NEW_PARENT_NEW_LEARNER' THEN "+namePresent("parentName")+" AND "+namePresent("learnerName")+
+  " WHEN 'INDEPENDENT_MYTIME' THEN CASE WHEN "+j("guestId")+" IS NOT NULL THEN EXISTS ("+guest+") ELSE "+namePresent("learnerName")+" END"+
+  " ELSE 0 END)",bindings:[centerId,centerId,centerId,centerId,centerId,centerId]};
+}

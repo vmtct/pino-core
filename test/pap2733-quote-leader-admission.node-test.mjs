@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {D1QuoteDraftRepository} from '../src/modules/acquisition/persistence/d1-quote-draft-repository.ts';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -214,3 +215,111 @@ test('one synthetic quote write composes current action ACL, exact active leader
   assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM synthetic_quote_intents').get().n,3);
  }finally{f.close()}
 });
+
+test('D1 repository adapter executes actual SQL with legacy history, read/commit fences and exact recovery',async()=>{
+ const f=fixture();try{
+  f.sql.exec([
+   'CREATE TABLE access_role_assignments(user_id TEXT,role_id TEXT,scope_type TEXT,scope_id TEXT,status TEXT,effective_from TEXT,effective_until TEXT);',
+   'CREATE TABLE access_roles(id TEXT,role_key TEXT,role_type TEXT,status TEXT);CREATE TABLE access_role_permissions(role_id TEXT,permission_id TEXT);CREATE TABLE access_permissions(id TEXT,permission_key TEXT);',
+   'CREATE TABLE mytime_guest_identity_view(id TEXT,center_id TEXT,category TEXT);CREATE TABLE parent_user_identity_view(id TEXT,status TEXT);CREATE TABLE parent_center_affiliations(parent_user_id TEXT,center_id TEXT,status TEXT);',
+   'CREATE TABLE guardian_relationships(parent_user_id TEXT,student_id TEXT,status TEXT,effective_from TEXT,effective_until_exclusive TEXT);CREATE TABLE student_profiles(id TEXT,status TEXT);CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT);',
+   'CREATE TABLE subscriptions(id TEXT,student_profile_id TEXT,lifecycle TEXT);CREATE TABLE enrollments(subscription_id TEXT,running_class_id TEXT,effective_from_local_date TEXT,effective_until_exclusive_local_date TEXT);CREATE TABLE running_classes(id TEXT,center_id TEXT);'
+  ].join(''));
+  f.exec("INSERT INTO access_permissions VALUES('quote','quote.operator.draft.manage'),('view','quote.operator.view')");
+  f.exec("INSERT INTO access_roles VALUES('pa','pa','system','active')");
+  f.exec("INSERT INTO access_role_permissions VALUES('pa','quote'),('pa','view')");
+  const scopes=[];
+  for(const o of [0,20]){
+    const p=f.principal(o),center=id(3+o),parent=id(11+o),learner=id(12+o);
+    f.exec("INSERT INTO access_role_assignments VALUES(?,'pa','CENTER',?,'active','2000-01-01T00:00:00.000Z',NULL)",p.userId,center);
+    f.exec("INSERT INTO parent_user_identity_view VALUES(?,'ACTIVE')",parent);
+    f.exec("INSERT INTO student_profiles VALUES(?,'ACTIVE')",learner);
+    f.exec("INSERT INTO guardian_relationships VALUES(?,?,'ACTIVE','2000-01-01T00:00:00.000Z',NULL)",parent,learner);
+    f.exec("INSERT INTO student_center_affiliations VALUES(?,?)",learner,center);
+    scopes.push({create:await f.service.require(p,'create',center),read:await f.service.require(p,'read',center),list:await f.service.require(p,'list',center),update:await f.service.require(p,'update',center),recipient:{mode:'EXISTING_PARENT_EXISTING_LEARNER',parentId:parent,learnerId:learner}});
+  }
+  f.sql.exec(readFileSync(new URL('./fixtures/pap2733-quote-continuity/legacy.sql',import.meta.url),'utf8'));
+  f.sql.exec(readFileSync(new URL('./fixtures/pap2733-quote-continuity/retention.sql',import.meta.url),'utf8'));
+  const legacy=f.sql.prepare("INSERT INTO quotes(status,draft_json,updated_at,event) VALUES('draft','{}',1,'CREATE') RETURNING id").get();
+  f.sql.exec(candidateSchema);
+  f.sql.exec(readFileSync(new URL('./fixtures/pap2733-quote-continuity/scoped-d1-extension.sql',import.meta.url),'utf8'));
+  await exerciseWorkerdQuoteRepository(f,scopes);
+  const old=f.sql.prepare('SELECT * FROM quotes WHERE id=?').get(legacy.id);
+  const db={prepare:q=>({bind:(...args)=>({first:async()=>f.sql.prepare(q).get(...args)??null,all:async()=>({results:f.sql.prepare(q).all(...args)})})})};
+  const repo=new D1QuoteDraftRepository(db),a=scopes[0],b=scopes[1];
+  const draft={policyVersion:'fixture-only',payload:{path:'J01'}},at=new Date();
+  const make=(s,i,key)=>({scope:s.create,recipient:s.recipient,draft,at,id:id(i),intentId:key,fingerprint:'a'.repeat(64)});
+  const ca=make(a,101,'a1234567-1234-4234-8234-123456789abc'),cb=make(b,102,'b1234567-1234-4234-8234-123456789abc');
+  const made=await repo.create(ca);assert.equal(made.outcome,'created');assert.equal(made.row.id,ca.id);
+  assert.equal((await repo.create({...ca,id:id(103)})).outcome,'recovered');assert.deepEqual(await repo.recover(ca),made.row);
+  assert.equal(await repo.recover({...ca,fingerprint:'b'.repeat(64)}),null);
+  assert.equal(await repo.create({...cb,intentId:ca.intentId}),null);
+  assert.equal((await repo.create(cb)).outcome,'created');
+  assert.deepEqual((await repo.list(a.list,10)).map(r=>r.id),[ca.id]);
+  assert.deepEqual((await repo.list(b.list,10)).map(r=>r.id),[cb.id]);
+  assert.equal(await repo.read(b.read,ca.id),null);
+  await assert.rejects(repo.update({scope:a.read,id:ca.id,expectedRevision:1,recipient:a.recipient,draft,at}),e=>e.httpStatus===403);
+  const update={scope:a.update,id:ca.id,expectedRevision:1,recipient:a.recipient,draft:{...draft,payload:{path:'J02'}},at};
+  assert.equal((await repo.update(update)).revision,2);assert.equal(await repo.update(update),null);
+  const detail=await repo.read(a.read,ca.id);assert.deepEqual(detail.draft.payload,{path:"J02"});assert.deepEqual(detail.recipient,a.recipient);assert.equal(detail.draft.policyVersion,"fixture-only");assert.equal("_createIntent" in detail.draft.payload,false);
+  assert.equal((await repo.recover(ca)).revision,2);
+  assert.equal(await repo.update({...update,scope:b.update,recipient:b.recipient,expectedRevision:2}),null);
+  f.exec("UPDATE guardian_relationships SET status='INACTIVE' WHERE parent_user_id=?",id(11));
+  assert.equal(await repo.read(a.read,ca.id),null);assert.deepEqual(await repo.list(a.list,10),[]);
+  assert.equal(await repo.update({...update,expectedRevision:2,recipient:{mode:'NEW_PARENT_NEW_LEARNER',parentName:'P',learnerName:'L',intakeOnly:true}}),null);
+  f.exec("UPDATE guardian_relationships SET status='ACTIVE' WHERE parent_user_id=?",id(11));
+  f.exec("DELETE FROM access_role_permissions WHERE permission_id='view'");
+  assert.deepEqual(await repo.list(a.list,10),[]);assert.equal(await repo.read(a.read,ca.id),null);
+  f.exec("INSERT INTO access_role_permissions VALUES('pa','view')");
+  f.exec("UPDATE access_role_assignments SET status='revoked' WHERE user_id=?",id(1));
+  assert.equal(await repo.update({...update,expectedRevision:2}),null);assert.equal(await repo.recover(ca),null);
+  f.exec("UPDATE access_role_assignments SET status='active' WHERE user_id=?",id(1));
+  f.exec("UPDATE workforce_timekeeping_sessions SET status='CLOSED' WHERE id=?",id(4));
+  assert.deepEqual(await repo.list(a.list,10),[]);assert.equal(await repo.update({...update,expectedRevision:2}),null);
+  assert.deepEqual(f.sql.prepare('SELECT * FROM quotes WHERE id=?').get(legacy.id),old);
+  const audit=f.sql.prepare("SELECT actor_id,session_id,event FROM candidate_operator_audit WHERE quote_id=(SELECT id FROM quotes WHERE core_id=?) ORDER BY revision").all(ca.id);
+  assert.deepEqual(audit.map(r=>r.event),['CREATE','UPDATE']);
+  assert.equal(audit[0].actor_id,a.create.userId);assert.equal(audit[1].session_id,a.create.sessionId);
+  assert.throws(()=>f.exec('UPDATE quotes SET core_id=?,revision=revision+1,draft_version=draft_version+1,event=\'UPDATE\' WHERE core_id=?',id(999),ca.id),/immutable canonical identity/);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM quote_audit').get().n,4);
+ }finally{f.close()}
+});
+
+async function exerciseWorkerdQuoteRepository(f,scopes){
+ const {Miniflare,convertV4MiniflareOptions}=await import('miniflare');
+ const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:"export default {fetch(){return new Response('local-only')}}",compatibilityDate:"2025-01-01",d1Databases:{DB:"pap2733-synthetic-local-only"},d1Persist:false,host:"127.0.0.1",port:0}));
+ try{
+  const db=await mf.getD1Database("DB");
+  const schema=f.sql.prepare("SELECT sql,name,type FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid").all();
+  await db.batch(schema.map(x=>db.prepare(x.sql)));
+  // Clone only our in-memory synthetic records. Triggers recreate the legacy CREATE audit.
+  for(const {name,type} of schema){
+   if(type!=='table'||['quote_audit','candidate_operator_audit'].includes(name))continue;
+   const rows=f.sql.prepare('SELECT * FROM "'+name+'"').all();
+   if(!rows.length)continue;
+   const names=Object.keys(rows[0]),q='INSERT INTO "'+name+'"('+names.map(k=>'"'+k+'"').join(',')+') VALUES('+names.map(()=>'?').join(',')+')';
+   await db.batch(rows.map(row=>db.prepare(q).bind(...names.map(k=>row[k]))));
+  }
+  const repo=new D1QuoteDraftRepository(db),[a,b]=scopes,draft={policyVersion:'fixture-only',payload:{path:'J01'}},at=new Date();
+  const cmd=(s,n,recipient=s.recipient)=>({scope:s.create,recipient,draft,at,id:id(n),intentId:n.toString(16).padStart(8,'0')+'-1234-4234-8234-123456789abc',fingerprint:n.toString(16).padStart(64,'0')});
+  await db.prepare("INSERT INTO parent_center_affiliations VALUES(?,?,'ACTIVE')").bind(id(11),a.create.centerId).run();
+  await db.prepare("INSERT INTO mytime_guest_identity_view VALUES(?,?,'ADULT')").bind(id(13),a.create.centerId).run();
+  const inputs=[cmd(a,201),cmd(a,202,{mode:'EXISTING_PARENT_NEW_LEARNER',parentId:id(11),learnerName:'Synthetic',intakeOnly:true}),cmd(a,203,{mode:'NEW_PARENT_NEW_LEARNER',parentName:'Synthetic',learnerName:'Synthetic',intakeOnly:true}),cmd(a,204,{mode:'INDEPENDENT_MYTIME',guestId:id(13),consultationOnly:true}),cmd(b,205)];
+  for(const c of inputs){assert.equal((await repo.create(c)).outcome,'created');assert.equal((await repo.recover(c)).id,c.id)}
+  assert.equal((await repo.list(a.list,20)).length,4);assert.equal((await repo.list(b.list,20)).length,1);
+  assert.equal(await repo.read(b.read,inputs[0].id),null);
+  const original=inputs[0],update={scope:a.update,id:original.id,expectedRevision:1,recipient:original.recipient,draft:{...draft,payload:{path:'J02'}},at};
+  assert.equal((await repo.update(update)).revision,2);assert.equal(await repo.update(update),null);
+  const detail=await repo.read(a.read,original.id);assert.deepEqual(detail.draft.payload,{path:"J02"});assert.deepEqual(detail.recipient,original.recipient);assert.equal("_createIntent" in detail.draft.payload,false);
+  await db.prepare("UPDATE mytime_guest_identity_view SET category='CHILD' WHERE id=?").bind(id(13)).run();
+  assert.equal(await repo.read(a.read,inputs[3].id),null);
+  await db.prepare("UPDATE guardian_relationships SET effective_until_exclusive='2000-01-02T00:00:00.000Z' WHERE parent_user_id=?").bind(id(11)).run();
+  assert.equal(await repo.read(a.read,original.id),null);assert.equal(await repo.update({...update,expectedRevision:2}),null);
+  await db.prepare("UPDATE workforce_timekeeping_sessions SET status='CLOSED' WHERE id=?").bind(id(4)).run();
+  assert.deepEqual(await repo.list(a.list,20),[]);assert.equal(await repo.recover(inputs[1]),null);
+  assert.equal((await repo.list(b.list,20)).length,1);
+  const audit=await db.prepare("SELECT COUNT(*) AS n FROM candidate_operator_audit").first();
+  assert.equal(audit.n,6);
+  console.log('PAP-2733 local Workerd D1: four cases, two Centers, CAS/recovery, expiry/duty and audit PASS');
+ }finally{await mf.dispose()}
+}

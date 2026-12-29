@@ -12,3 +12,7 @@ export const QUOTE_DRAFT_PERMISSION_COMMIT_PREDICATE =
  "AND NOT (r.role_type='system' AND r.role_key='founder') " +
  "AND a.scope_type='CENTER' AND a.scope_id=? AND p.permission_key='quote.operator.draft.manage' " +
  "AND a.effective_from<=strftime('%Y-%m-%dT%H:%M:%fZ','now') AND (a.effective_until IS NULL OR a.effective_until>strftime('%Y-%m-%dT%H:%M:%fZ','now')))";
+
+/** Quote reads require the same explicit Center grant shape, but independently require view. */
+export const QUOTE_DRAFT_VIEW_COMMIT_PREDICATE =
+ QUOTE_DRAFT_PERMISSION_COMMIT_PREDICATE.replace("'quote.operator.draft.manage'","'quote.operator.view'");

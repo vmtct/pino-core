@@ -12,6 +12,7 @@ export type CanonicalQuoteDraft = Readonly<{ policyVersion: string; payload: Jso
 export type QuoteDraftProjection = Readonly<{
   id: string; status: "draft"; revision: number; createdAt: string; updatedAt: string;
 }>;
+export type QuoteDraftDetail = QuoteDraftProjection & Readonly<{ recipient: Recipient; draft: CanonicalQuoteDraft }>;
 export type QuoteDraftResult = Readonly<{ outcome: "created" | "recovered" | "updated"; row: QuoteDraftProjection }>;
 export interface QuoteDraftPolicy {
   /** Trusted server adapter. Resolve identity labels and eligibility; never accept client totals or discounts. */
@@ -27,7 +28,7 @@ export type QuoteDraftUpdate = QuoteDraftWrite & Readonly<{ id: string; expected
  * A preflight scope is not a permission token. No runtime adapter is registered by this module. */
 export interface QuoteDraftRepository {
   list(scope: Scope, limit: number): Promise<readonly QuoteDraftProjection[]>;
-  read(scope: Scope, id: string): Promise<QuoteDraftProjection | null>;
+  read(scope: Scope, id: string): Promise<QuoteDraftDetail | null>;
   create(command: QuoteDraftCreate): Promise<QuoteDraftResult | null>;
   recover(command: QuoteDraftCreate): Promise<QuoteDraftProjection | null>;
   update(command: QuoteDraftUpdate): Promise<QuoteDraftProjection | null>;
