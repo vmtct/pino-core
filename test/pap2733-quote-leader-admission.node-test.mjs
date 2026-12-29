@@ -441,3 +441,18 @@ test('isolated migration rollback preserves legacy schema, identity, sequence an
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  }finally{db.close()}
 });
+test('Core migration matches the rehearsed quote schema, rejects existing stores and grants no access',()=>{
+ const db=new DatabaseSync(':memory:'),reference=new DatabaseSync(':memory:');
+ try{
+  const migration=readFileSync(new URL('../migrations/0257_scoped_quote_drafts.sql',import.meta.url),'utf8');
+  const sql=name=>readFileSync(new URL('./fixtures/pap2733-quote-continuity/'+name+'.sql',import.meta.url),'utf8');
+  for(const step of [sql('legacy'),sql('retention'),candidateSchema,sql('scoped-d1-extension')])reference.exec(step);
+  db.exec(migration);
+  const portable=s=>s.replace('SELECT CASE WHEN OLD.locked_json',"SELECT RAISE(ABORT,'invalid retention tombstone') WHERE OLD.locked_json").replace("\n THEN RAISE(ABORT,'invalid retention tombstone') END;",';');
+  const schema=conn=>conn.prepare("SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name").all().map(row=>JSON.stringify({...row,sql:portable(row.sql)}).replaceAll('quote_scoped_','candidate_')).sort();
+  assert.deepEqual(schema(db),schema(reference));
+  assert.throws(()=>db.exec(migration),/already exists/);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM quotes').get().n,0);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+ }finally{db.close();reference.close()}
+});
