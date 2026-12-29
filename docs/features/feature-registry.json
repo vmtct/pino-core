@@ -2976,18 +2976,18 @@
       "domain": "PLATFORM",
       "title": "Personalized Online Quote",
       "featureKind": "PRODUCT_CAPABILITY",
-      "specPath": "docs/features/proposals/personalized-online-quote.md",
-      "specStatus": "PROPOSED",
-      "implementationStatus": "NOT_STARTED",
-      "governanceMode": "STANDARD_V1_IN_PROGRESS",
-      "foundationReviewStatus": "IN_PROGRESS",
+      "specPath": "docs/features/approved/personalized-online-quote.md",
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
-        "docs/features/proposals/personalized-online-quote.md",
+        "docs/features/approved/personalized-online-quote.md",
         "docs/PAP2733-quote-admission.md"
       ],
-      "readinessStatus": "PROPOSAL_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/personalized-online-quote-m2a-handoff.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "tos-access-control",
@@ -3022,7 +3022,7 @@
         "pino-core",
         "pino-team-os"
       ],
-      "scopeNote": "PAP-2624 Personalized Online Quote / PAP-2733 Quote Staff Operator Access / PAP-3153 recipient identity; PAP-938 TOS Runtime / PAP-944 Shift Lead. Core single-authority direction approved; exact schema, mapping, price adapter, lifecycle, ACL and cutover review pending. No runtime handoff or migration."
+      "scopeNote": "PAP-2624 / PAP-2733 M2A draft-only Core acquisition implementation approved; M2B issuance/delivery and real migration held."
     }
   ]
 }

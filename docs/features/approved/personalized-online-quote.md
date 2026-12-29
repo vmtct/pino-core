@@ -3,20 +3,20 @@ title: Personalized Online Quote
 document_type: FEATURE_SPEC
 feature_id: personalized-online-quote
 feature_kind: PRODUCT_CAPABILITY
-spec_status: PROPOSED
-implementation_status: NOT_STARTED
-foundation_review_status: IN_PROGRESS
-readiness_status: PROPOSAL_ONLY
+spec_status: APPROVED
+implementation_status: PARTIAL
+foundation_review_status: COMPLETE
+readiness_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
-authority: Founder-approved product direction and native prototype; technical cutover and policy readiness pending
+authority: Founder approved bounded M2A draft implementation 2026-12-29; M2B and real cutover held
 surfaces: pino-core, pino-team-os
 related_adrs:
-code_modules:
+code_modules: acquisition
 ---
 
 # Personalized Online Quote - canonical ownership and bounded staff service
 
-Owning business capability PAP-2624 Personalized Online Quote; staff operator PAP-2733 Quote Staff Operator Access; recipient identity PAP-3153; retention PAP-2718. Team OS epic PAP-938 TOS Runtime / PAP-944 TOS Shift Lead Workspace. Founder approved the desktop native prototype, four recipient cases, compact drawer wizard, Team OS operator surface and single Core authority direction. This proposal registers the capability before real API or persistence. It is not a new commercial policy approval, migration authorization or implementation handoff. Evidence: [Core contract and continuity rehearsal](../../PAP2733-quote-admission.md), Team PR #1969 and Core PR #2549.
+Owning business capability PAP-2624 Personalized Online Quote; staff operator PAP-2733 Quote Staff Operator Access; recipient identity PAP-3153; retention PAP-2718. Team OS epic PAP-938 TOS Runtime / PAP-944 TOS Shift Lead Workspace. Founder approved the desktop native prototype, four recipient cases, compact drawer wizard, Team OS operator surface and single Core authority direction. M2A draft-only implementation is approved in the linked handoff. Broader issuance, delivery, commercial policy, deployed grants and real migration are deferred, not approved. Foundation review is scoped to draft implementation. Evidence: [Core contract and continuity rehearsal](../../PAP2733-quote-admission.md), Team PR #1969 and Core PR #2549.
 
 ## Scope and behavior
 
@@ -29,7 +29,7 @@ Owning business capability PAP-2624 Personalized Online Quote; staff operator PA
 
 ### F1. Domain Authority and Canonical Identity
 
-Proposed canonical Quote business owner in the Core modular monolith, exact module boundary/ADR to be approved before runtime. Workforce owns real open session and leadership responsibility; Access Control owns grants; Identity owns parent/guardian/learner/guest relationships; Billing and commercial catalog retain sales and policy authority. Do not fork any of these. The legacy IAP single Quote DB remains serving authority until audited transfer; both existing IAP operator and public viewer currently bind the same store. Core canonical IDs must follow UUIDv7 doctrine; the historical numeric quote ID/sequence and capability/token/slug identity are preserved as compatibility mappings, not silently reinterpreted or regenerated. Mapping and projection compatibility require exact cutover proof. The synthetic rehearsal uses legacy numeric IDs only.
+Core acquisition owns the M2A draft command and storage boundary in the existing modular monolith. Workforce owns real open session and leadership responsibility; Access Control owns grants; Identity owns parent/guardian/learner/guest relationships; Billing and commercial catalog retain sales and policy authority. Do not fork any of these. The legacy IAP single Quote DB remains serving authority until audited transfer; both existing IAP operator and public viewer currently bind the same store. Core canonical IDs must follow UUIDv7 doctrine; the historical numeric quote ID/sequence and capability/token/slug identity are preserved as compatibility mappings, not silently reinterpreted or regenerated. Mapping and projection compatibility require exact cutover proof. Synthetic rehearsal covers immutable UUIDv7 to numeric legacy ID mapping.
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
@@ -64,4 +64,4 @@ Use Core's existing error conventions; reject invalid recipient/intent, unauthor
 5. Actual persisted draft create/list/read/update/recover with two-Center parity, shift handoff/revocation/checkout, stale CAS and audit, current authenticated Manager/PA, cross-Center denied. No staff send until issuance/delivery contracts have their own evidence.
 6. Protected CI/CD and authenticated native Gate1B/G4 as applicable. Production requires explicit Founder authorization.
 
-Non-goals: second writable DB, duplicate CRM/identity/price/billing engine, real payment or enrollment mutation, broad parent PII access, public direct Core access, manual policy bypass. No actual transport, grant, migration, cutover or release authorized by this proposal.
+Non-goals: second writable DB, duplicate CRM/identity/price/billing engine, real payment or enrollment mutation, broad parent PII access, public direct Core access, manual policy bypass. Draft implementation is authorized; actual transport activation, deployed grants, real migration, cutover and release remain separately gated.

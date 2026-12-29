@@ -36,3 +36,5 @@ Executable SQLite-only contract in test/pap2733-quote-leader-admission.node-test
 
 
 2026-12-29: Core UUIDv7 identity continuity proposal rehearsal uses the existing canonical ID helper and an immutable, unique numeric legacy ID mapping in synthetic SQLite only. Retry preserves existing mappings, legacy capabilities, audit and original sequence; collision or malformed ID rolls back all new mappings; new drafts use distinct IDs without attributing legacy rows to guessed Centers. 8/8 continuity and 66/66 combined targeted PASS. This is not a deployment migration or a public API; D1 cutover, price adapter and governance readiness are still pending.
+
+2026-12-29 M2A Founder approved. PLT-QUOTE registry now APPROVED/READY_FOR_IMPLEMENTATION for draft scope only; Acquisition application service orchestrates create/list/read/update/exact recovery through trusted policy and atomic repository ports; 70/70 targeted tests, typecheck, module boundaries and feature governance PASS. No D1 adapter, route, active ACL grant or real data migration yet. Supplier CD dependency PAP-3151 remains independently owned.
