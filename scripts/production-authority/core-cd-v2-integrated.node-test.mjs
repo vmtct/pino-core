@@ -49,7 +49,7 @@ test('pinned workflow census exactly regenerates all source files',()=>{
  const cdName='candidate-staging-deploy.yml';
  assert.deepEqual(baseline.rows.find(row=>row.name===cdName),{name:cdName,sha256:'66980d8246b5c212713aa99966e3dd6ba572f6d1601c006c1369ae9e19cadf18',tags:['EFFECT'],reviewClass:'STAGING_CI_REVIEW'});
  const expectedRows=baseline.rows.map(row=>row.name===cdName
-  ? {...row,sha256:'51b385a40a608444b64308e19ecaf45bef817d51466b5942643a3e131eed667c',tags:['EFFECT','INDIRECT']} : row.name===stagingName
+  ? {...row,sha256:'ae85952d095163c3d2e4b4a10fae2dd2f53fa5b515fd3ac29efea057c54acaf5',tags:['EFFECT','INDIRECT']} : row.name===stagingName
   ? {...row,sha256:'aff2de9034b26228b402b0d7f7ab8e6556eb1a97bedea0359faeacaa62436b77'} : row);
  assert.deepEqual(inv,{...baseline,rows:expectedRows});
  assert.deepEqual(buildWorkflowInventory(S(),added).rows,[
