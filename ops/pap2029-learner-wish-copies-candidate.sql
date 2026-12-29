@@ -45,7 +45,7 @@ CREATE TRIGGER candidate_wish_copy_use BEFORE INSERT ON candidate_wish_copy_uses
  AND ordinal=NEW.ordinal AND item_revision=NEW.item_revision AND self_id=NEW.self_id
  AND status='AVAILABLE');
 END;
--- Proposed conservative rule for rehearsal only: no refund after consumption.
+-- Founder-approved rule (2026-12-29, PAP-2029): block reversal/refund if any copy from the draw has been consumed.
 CREATE TRIGGER candidate_wish_copy_reverse BEFORE INSERT ON candidate_person_wish_native_reversal_commits
 WHEN EXISTS (SELECT 1 FROM candidate_wish_copy_uses WHERE event_id=NEW.draw_id)
 BEGIN SELECT RAISE(ABORT,'WISH_COPY_CONSUMED'); END;
