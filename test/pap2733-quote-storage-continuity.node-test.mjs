@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
+import {createCanonicalId,parseCanonicalId} from '../src/platform/ids/canonical-id.ts';
 
 // PAP-2733 / PAP-2718 synthetic only. Exact source fixtures, not a deployment migration.
 const fixture=(name,digest)=>{
@@ -91,5 +92,73 @@ test('PAP-2718 keeps locked payment-report records on hold even after expiry',()
   const tomb=JSON.stringify({_createIntent:{id:createIntent},_retention:{policySha256:'c'.repeat(64),reason:'ISSUE_EXPIRED',decisionRef:'SYNTHETIC',priorRevision:3}});
   assert.throws(()=>db.prepare("UPDATE quotes SET draft_json=?,snapshot_json=NULL,token_hash=NULL,slug_hash=NULL,issued_at=NULL,expires_at=NULL,locked_json=NULL,reports_json='[]',status='archived',revision=4,event='ARCHIVE',updated_at=? WHERE id=?").run(tomb,clock+604800,initial),/invalid retention tombstone/);
   assert.deepEqual(readAll(db),before);
+ }finally{db.close()}
+});
+
+
+// PAP-2733 proposal rehearsal: Core UUIDv7 is an internal identity, not a new
+// public capability. No production rows or runtime migration are used.
+const candidateIdentitySchema = [
+ "CREATE TABLE candidate_quote_identity(quote_id INTEGER PRIMARY KEY REFERENCES quotes(id), core_id TEXT NOT NULL UNIQUE);",
+ "CREATE TRIGGER candidate_identity_no_update BEFORE UPDATE ON candidate_quote_identity BEGIN SELECT RAISE(ABORT, 'immutable quote identity'); END;",
+ "CREATE TRIGGER candidate_identity_no_delete BEFORE DELETE ON candidate_quote_identity BEGIN SELECT RAISE(ABORT, 'immutable quote identity'); END;",
+].join('\n');
+function mapCandidateIdentities(db, nextId=createCanonicalId) {
+ db.exec('BEGIN IMMEDIATE');
+ try {
+  const unmapped=db.prepare('SELECT q.id FROM quotes q LEFT JOIN candidate_quote_identity m ON m.quote_id=q.id WHERE m.quote_id IS NULL ORDER BY q.id').all();
+  const insert=db.prepare('INSERT INTO candidate_quote_identity VALUES(?,?)');
+  for(const row of unmapped) insert.run(row.id,parseCanonicalId(nextId()));
+  db.exec('COMMIT');
+ } catch(error) {db.exec('ROLLBACK');throw error}
+}
+const identityManifest=db=>db.prepare('SELECT * FROM candidate_quote_identity ORDER BY quote_id').all();
+test('Core identity rehearsal preserves legacy link, audit, and numeric mapping across retry',()=>{
+ const {db,initial}=setup();try{
+  db.exec(candidateIdentitySchema);
+  const before=readAll(db);
+  const seq=db.prepare("SELECT seq FROM sqlite_sequence WHERE name='quotes'").get();
+  mapCandidateIdentities(db);
+  const mapping=identityManifest(db);
+  assert.equal(mapping.length,1);assert.equal(mapping[0].quote_id,initial);
+  assert.equal(parseCanonicalId(mapping[0].core_id),mapping[0].core_id);
+  mapCandidateIdentities(db,()=>{throw Error('already mapped')});
+  assert.deepEqual(identityManifest(db),mapping);
+  assert.deepEqual(readAll(db),before);
+  assert.deepEqual(db.prepare("SELECT seq FROM sqlite_sequence WHERE name='quotes'").get(),seq);
+  assert.equal(db.prepare("SELECT id FROM quotes WHERE token_hash=? AND slug_hash=? AND expires_at>?").get('a'.repeat(64),'b'.repeat(64),clock).id,initial);
+  assert.throws(()=>db.prepare('UPDATE candidate_quote_identity SET core_id=? WHERE quote_id=?').run(createCanonicalId(),initial),/immutable quote identity/);
+  assert.throws(()=>db.prepare('DELETE FROM candidate_quote_identity WHERE quote_id=?').run(initial),/immutable quote identity/);
+ }finally{db.close()}
+});
+test('Core identity rehearsal fails atomically on collision or malformed canonical ID',()=>{
+ const {db}=setup();try{
+  db.exec(candidateIdentitySchema);
+  db.prepare("INSERT INTO quotes(status,draft_json,updated_at,event) VALUES('draft','{}',?,'CREATE')").run(clock);
+  const before=readAll(db);
+  const duplicate=createCanonicalId();
+  assert.throws(()=>mapCandidateIdentities(db,()=>duplicate),/UNIQUE/);
+  assert.deepEqual(identityManifest(db),[]);
+  assert.throws(()=>mapCandidateIdentities(db,()=> 'legacy-slug'),/UUIDv7/);
+  assert.deepEqual(identityManifest(db),[]);
+  assert.deepEqual(readAll(db),before);
+  mapCandidateIdentities(db);
+  assert.equal(new Set(identityManifest(db).map(x=>x.core_id)).size,2);
+ }finally{db.close()}
+});
+test('Core identity rehearsal maps new drafts without assigning legacy quotes to guessed Centers',()=>{
+ const {db,initial}=setup();try{
+  db.exec(candidateIdentitySchema+scopeSchema);
+  mapCandidateIdentities(db);
+  const original=identityManifest(db)[0];
+  const id=db.prepare("INSERT INTO quotes(status,draft_json,updated_at,event) VALUES('draft','{}',?,'CREATE') RETURNING id").get(clock).id;
+  db.prepare('INSERT INTO candidate_operator_scope VALUES(?,?,?,?)').run(id,'center-a','actor-a','shift-a');
+  mapCandidateIdentities(db);
+  const mappings=identityManifest(db);
+  assert.equal(id,initial+1);assert.equal(mappings.length,2);
+  assert.deepEqual(mappings[0],original);
+  assert.notEqual(mappings[0].core_id,mappings[1].core_id);
+  assert.deepEqual(visible(db,'center-a'),[id]);
+  assert.deepEqual(visible(db,'center-b'),[]);
  }finally{db.close()}
 });
