@@ -374,7 +374,7 @@ import {stationInput,stationRequest} from "../src/transport/workforce/station-sh
 const slotInput={centerId:A,workDate:day,sessionId:session,assignmentId:assignment};
 test("request accepts only the own session selectors and exact manual command",()=>{
  assert.equal(stationInput("GET",slotInput).command,null);
- const {scope:_,...fields}=openCommand;
+ const fields=Object.fromEntries(Object.entries(openCommand).filter(([key])=>key!=='scope'));
  const input={...slotInput,...fields};
  assert.equal(stationInput("POST",input).command.phase,"OPEN");
  for(const patch of [{scope},{staffId:staff},{activeLeader:true},{facts:[]},{shiftTemplateId:shift},{checkedItemIds:["a","a"]},{idempotencyKey:" "},{expectedStateVersion:1}]){
@@ -416,7 +416,7 @@ for(const role of ["manager","pa-staff"])test("real Center ACL and session bindi
  grant(uid(11002),"workforce.station_shift.view_self");
  const invoke=(method,input)=>stationRequest({DB:f.adapter,APP_ENV:"staging"},requestContext,{userId:user,staffMemberId:staff,externalProvider:"local_password",externalSubject:"self"},method,input);
  assert.equal((await invoke("GET",slotInput)).status,"PENDING_OPEN");
- const {scope:_,...fields}=openCommand,body={...slotInput,...fields};
+ const fields=Object.fromEntries(Object.entries(openCommand).filter(([key])=>key!=='scope')),body={...slotInput,...fields};
  await assert.rejects(invoke("POST",body),e=>e.httpStatus===403);
  grant(uid(11003),"workforce.station_shift.confirm_self");
  await assert.rejects(invoke("POST",{...body,centerId:B}));
