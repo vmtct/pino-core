@@ -91,7 +91,8 @@ async function executePlanningWithPrincipal(
           return { status: 200, body: { data: { ...term, weeks: await cycles.listTermWeeks(termId), history: await cycles.getGlobalTermHistory(termId) } }, requestId: context.requestId };
         }
         const terms = await cycles.listGlobalTerms();
-        const data = await Promise.all(terms.map(async term => ({ ...term, weekCount: (await cycles.listTermWeeks(term.id)).length })));
+        const repo = new D1OperatingCycleRepository(env.DB);
+        const data = await Promise.all(terms.map(async term => ({ ...term, weekCount: (await repo.listTermWeeks(term.id)).length })));
         return { status: 200, body: { data }, requestId: context.requestId };
       }
       const actorContext = { ...context, actor: { actorType: "user" as const, actorId: principal.userId, subject: principal.externalSubject, email: principal.email } };
@@ -254,13 +255,14 @@ async function executePlanningWithPrincipal(
         centerId,
         termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)),
       });
+      const effectiveWorkService = new WorkforceEffectiveWorkWindowService(env.DB);
       const [roleAssignments, runningClassResponsibilities, sessions, assignments, dutyPlanning] = await Promise.all([
         operational.listRoles(centerId, base.startDate, base.endDate),
         operational.listRunningClassResponsibilities(centerId, base.startDate, base.endDate),
         operational.listTeachingSessions(principal, centerId, base.startDate, base.endDate),
         Promise.all(base.assignments.map(async assignment => ({
           ...assignment,
-          effectiveWork: await new WorkforceEffectiveWorkWindowService(env.DB).resolve(assignment.id),
+          effectiveWork: await effectiveWorkService.resolve(assignment.id),
         }))),
         new WorkforceDutyPlanningProjectionService(
           env.DB,
@@ -280,10 +282,11 @@ async function executePlanningWithPrincipal(
     if (path === "global-weeks/ho" && method === "GET") {
       await access.authorizeSurface(principal, "BO", {});
       await access.authorize(principal, "operating_cycle.global_week.lock", {});
+      const repo = new D1OperatingCycleRepository(env.DB);
       const centers = new CenterService(new D1CenterRepository(env.DB));
-      const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
+      const cycles = new OperatingCycleService(repo, centers);
       const terms = await cycles.listGlobalTerms();
-      const termWeeks = (await Promise.all(terms.map(term => cycles.listTermWeeks(term.id)))).flat();
+      const termWeeks = (await Promise.all(terms.map(term => repo.listTermWeeks(term.id)))).flat();
       return { status: 200, body: { data: { terms, termWeeks } }, requestId: context.requestId };
     }
     // HO-only global TermWeek creation via BFF; Core independently verifies GLOBAL ACL and parent ownership.
@@ -321,11 +324,12 @@ async function executePlanningWithPrincipal(
       const centerId=parseCanonicalId<"center">(stringField(input.centerId));
       await access.authorizeSurface(principal,"BO",{centerId});
       await access.authorize(principal,"workforce.plan.view",{centerId});
+      const repo = new D1OperatingCycleRepository(env.DB);
       const centers=new CenterService(new D1CenterRepository(env.DB));
       await centers.requireActiveCenter(centerId);
-      const cycles=new OperatingCycleService(new D1OperatingCycleRepository(env.DB),centers);
+      const cycles=new OperatingCycleService(repo,centers);
       const terms=await cycles.listGlobalTerms();
-      return {status:200,body:{data:{terms,termWeeks:(await Promise.all(terms.map(t=>cycles.listTermWeeks(t.id)))).flat()}},requestId:context.requestId};
+      return {status:200,body:{data:{terms,termWeeks:(await Promise.all(terms.map(t=>repo.listTermWeeks(t.id)))).flat()}},requestId:context.requestId};
     }
     if (path === "shift-plan" && method === "POST") {
       const control=new WorkforceWeekControlService(env.DB,access,new PolicyResolver(env.DB));
