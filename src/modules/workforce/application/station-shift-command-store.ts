@@ -31,10 +31,11 @@ async function sha256(s:string):Promise<string>{
 const exactScope=(a:StationShiftScope,b:StationShiftScope)=>a.centerId===b.centerId&&a.shiftTemplateId===b.shiftTemplateId&&a.workDate===b.workDate;
 
 export class StationShiftCommandStore{
- constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
+ constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date(),private readonly authorize?:(db:D1Database)=>Promise<void>){}
  /** Internal use after Center-scoped self authorization. Never trust client role flags or IDs. */
  async resolveLeader(db:D1Database,context:RequestContext,staffId:string,scope:StationShiftScope):Promise<StationActor>{
   if(context.actor?.actorType!=="user"||context.actor.support)throw rule("LEADER_CONTEXT_REQUIRED");
+  await this.authorize?.(db);
   const userId=context.actor.actorId;
   const links=await readActiveStaffIdentityLinks(db,[],[userId]);
   if(links.length!==1||links[0]?.actorId!==userId||links[0]?.staffId!==staffId)throw rule("LEADER_CONTEXT_REQUIRED");

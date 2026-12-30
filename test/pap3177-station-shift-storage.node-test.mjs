@@ -369,3 +369,62 @@ test("review rejects cross-Center, ordinary staff, delegated and ambiguous sessi
  await assert.rejects(store.execute(requestContext,stationActor,openCommand),/LEADER_CONTEXT_REQUIRED/);
  assert.equal(countAudit(f),0);
 });
+
+import {stationInput,stationRequest} from "../src/transport/workforce/station-shift-transport.ts";
+const slotInput={centerId:A,workDate:day,sessionId:session,assignmentId:assignment};
+test("request accepts only the own session selectors and exact manual command",()=>{
+ assert.equal(stationInput("GET",slotInput).command,null);
+ const {scope:_,...fields}=openCommand;
+ const input={...slotInput,...fields};
+ assert.equal(stationInput("POST",input).command.phase,"OPEN");
+ for(const patch of [{scope},{staffId:staff},{activeLeader:true},{facts:[]},{shiftTemplateId:shift},{checkedItemIds:["a","a"]},{idempotencyKey:" "},{expectedStateVersion:1}]){
+  assert.throws(()=>stationInput("POST",{...input,...patch}),/INVALID_COMMAND/);
+ }
+ assert.throws(()=>stationInput("DELETE",slotInput),/INVALID_COMMAND/);
+});
+test("non-staging, support and mismatched identity denied before I/O",async()=>{
+ const principal={userId:user,staffMemberId:staff,externalProvider:"local_password"};
+ for(const [app,p] of [["production",principal],["staging",{...principal,externalProvider:"support"}],["staging",{...principal,userId:uid(9999)}]]){
+  await assert.rejects(stationRequest({APP_ENV:app},requestContext,p,"GET",slotInput),/LEADER_CONTEXT_REQUIRED/);
+ }
+});
+test("permission revocation before commit invalidates guarded authorization and audit",async()=>{
+ const f=fixture();f.publish();f.run("CREATE TABLE grants(id TEXT)");f.run("INSERT INTO grants VALUES(?)",user);
+ const race={prepare:sql=>f.adapter.prepare(sql),batch:async statements=>{
+  if(statements.some(s=>s.sql.includes("INSERT INTO workforce_station_shift_transitions")))f.run("DELETE FROM grants");
+  return f.adapter.batch(statements);
+ }};
+ const store=new StationShiftCommandStore(race,()=>new Date(openAt),async db=>{
+  if(!await db.prepare("SELECT id FROM grants WHERE id=?").bind(user).first())throw Error("REVOKED");
+ });
+ await assert.rejects(store.execute(requestContext,stationActor,openCommand),/REVOKED/);
+ assert.equal(countTransitions(f),0);assert.equal(countAudit(f),0);
+});
+for(const role of ["manager","pa-staff"])test("real Center ACL and session binding: "+role,async t=>{
+ t.mock.timers.enable({apis:["Date"],now:Date.parse(openAt)});
+ const f=fixture();f.publish();
+ f.db.exec(`ALTER TABLE workforce_staff_members ADD COLUMN created_at TEXT;
+ ALTER TABLE workforce_staff_members ADD COLUMN updated_at TEXT;
+ CREATE TABLE access_role_assignments(id TEXT,user_id TEXT,role_id TEXT,status TEXT,scope_type TEXT,scope_id TEXT,effective_from TEXT,effective_until TEXT);
+ CREATE TABLE access_roles(id TEXT,role_key TEXT,role_type TEXT,status TEXT);
+ CREATE TABLE access_permissions(id TEXT,permission_key TEXT);
+ CREATE TABLE access_role_permissions(role_id TEXT,permission_id TEXT);`);
+ const rid=uid(11000);
+ f.run("INSERT INTO access_roles VALUES(?,?,'custom','active')",rid,role);
+ f.run("INSERT INTO access_role_assignments VALUES(?,?,?,'active','CENTER',?,?,NULL)",uid(11001),user,rid,A,openAt);
+ const grant=(id,key)=>{f.run("INSERT INTO access_permissions VALUES(?,?)",id,key);f.run("INSERT INTO access_role_permissions VALUES(?,?)",rid,id);};
+ grant(uid(11002),"workforce.station_shift.view_self");
+ const invoke=(method,input)=>stationRequest({DB:f.adapter,APP_ENV:"staging"},requestContext,{userId:user,staffMemberId:staff,externalProvider:"local_password",externalSubject:"self"},method,input);
+ assert.equal((await invoke("GET",slotInput)).status,"PENDING_OPEN");
+ const {scope:_,...fields}=openCommand,body={...slotInput,...fields};
+ await assert.rejects(invoke("POST",body),e=>e.httpStatus===403);
+ grant(uid(11003),"workforce.station_shift.confirm_self");
+ await assert.rejects(invoke("POST",{...body,centerId:B}));
+ await assert.rejects(invoke("POST",{...body,sessionId:uid(11004)}));
+ assert.equal(countAudit(f),0);
+ const opened=await invoke("POST",body);
+ assert.equal(opened.phase,"OPEN");assert.equal((await invoke("POST",body)).id,opened.id);
+ f.run("DELETE FROM access_role_permissions WHERE permission_id=?",uid(11003));
+ await assert.rejects(invoke("POST",body),e=>e.httpStatus===403);
+ assert.equal(countAudit(f),1);
+});
