@@ -46,7 +46,7 @@ function fixture(){
   run("INSERT INTO workforce_shift_leader_responsibilities VALUES(?,?,?,?,?,'ACTIVE')",leader,assignment,A,shift,day);
   run("INSERT INTO workforce_timekeeping_sessions VALUES(?,?,?,?,?,'OPEN',?)",session,staff,assignment,A,day,openAt);
   db.exec(migration);
-  const adapter={prepare(sql){return{bind(...args){return{async first(){return db.prepare(sql).get(...args)??null;},async all(){return{success:true,results:db.prepare(sql).all(...args)};}};}};},async batch(statements){db.exec("BEGIN");try{const results=[];for(const s of statements)results.push(await s.all());db.exec("COMMIT");return results;}catch(e){db.exec("ROLLBACK");throw e;}}};
+  const adapter={prepare(sql){return{bind(...args){return{sql,async first(){return db.prepare(sql).get(...args)??null;},async all(){return{success:true,results:db.prepare(sql).all(...args)};}};}};},async batch(statements){db.exec("BEGIN");try{const results=[];for(const s of statements)results.push(await s.all());db.exec("COMMIT");return results;}catch(e){db.exec("ROLLBACK");throw e;}}};
   const publish=(version=1,value=items,template=shift,at=openAt)=>run("INSERT INTO workforce_station_shift_checklist_revisions VALUES(?,?,?,?,?)",template,version,JSON.stringify(value),user,at);
   const transition=(phase,patch={})=>{
     const v=phase==="OPEN"?1:2,at=phase==="OPEN"?openAt:closeAt,id=uid(100+v),audit=uid(200+v);
@@ -299,4 +299,23 @@ test("first read with ambiguous multiple rows is rejected rather than ordered by
  await assert.rejects(guard.prepare("SELECT id FROM centers").first(),/STATION_EVIDENCE_GUARD_UNAVAILABLE/);
  await assert.rejects(guard.commit([guardedAudit(f)]),/STATION_EVIDENCE_GUARD_UNAVAILABLE/);
  assert.equal(countAudit(f),0);
+});
+
+test("Access revocation between observation and commit rolls back both receipt and audit",async()=>{
+ const f=fixture();f.publish();let revoked=false;
+ const race={prepare:sql=>f.adapter.prepare(sql),batch:async statements=>{
+  if(!revoked&&statements.some(s=>s.sql?.includes("INSERT INTO workforce_station_shift_transitions"))){
+   revoked=true;f.run("UPDATE access_users SET status='inactive' WHERE id=?",user);
+  }
+  return f.adapter.batch(statements);
+ }};
+ await assert.rejects(new StationShiftCommandStore(race,()=>new Date(openAt)).execute(requestContext,stationActor,openCommand),/LEADER_CONTEXT_REQUIRED/);
+ assert.equal(revoked,true);assert.equal(countTransitions(f),0);assert.equal(countAudit(f),0);
+});
+test("receipt replay is denied after the current account changes staff",async()=>{
+ const f=fixture();f.publish();const store=new StationShiftCommandStore(f.adapter,()=>new Date(openAt));
+ await store.execute(requestContext,stationActor,openCommand);
+ f.run("UPDATE access_users SET staff_member_id=? WHERE id=?",uid(9500),user);
+ await assert.rejects(store.execute(requestContext,stationActor,openCommand),/LEADER_CONTEXT_REQUIRED/);
+ assert.equal(countTransitions(f),1);assert.equal(countAudit(f),1);
 });

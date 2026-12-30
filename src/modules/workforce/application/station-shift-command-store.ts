@@ -4,6 +4,7 @@
  * and open personal session, evaluates only server evidence, then commits
  * source guards, one audit and one immutable receipt in a D1 transaction.
  */
+import {readActiveStaffIdentityLinks} from "../../access-control/application/active-staff-identity-links";
 import type {RequestContext} from "../../../app/request-context";
 import {createAuditEvent} from "../../../platform/audit/audit-factory";
 import {AuditRepository} from "../../../platform/audit/audit-repository";
@@ -34,15 +35,17 @@ export class StationShiftCommandStore{
  private async actor(db:D1Database,scope:StationShiftScope,context:RequestContext,actor:StationActor):Promise<void>{
   if(context.actor?.actorType!=="user"||context.actor.support||context.actor.actorId!==actor.userId||
     !actor.activeLeader||!actor.openSession||!exactScope(scope,actor.scope))throw rule("LEADER_CONTEXT_REQUIRED");
-  const row=await db.prepare(`SELECT l.id FROM access_users u
-   JOIN workforce_staff_members m ON m.id=u.staff_member_id AND m.status='active'
+  // Read through the same guard so revocation before commit invalidates the entire batch.
+  const links=await readActiveStaffIdentityLinks(db,[],[actor.userId]);
+  if(links.length!==1||links[0]?.actorId!==actor.userId||links[0]?.staffId!==actor.staffId)throw rule("LEADER_CONTEXT_REQUIRED");
+  const row=await db.prepare(`SELECT l.id FROM workforce_staff_members m
    JOIN workforce_timekeeping_sessions s ON s.id=? AND s.staff_member_id=m.id AND s.status='OPEN' AND s.check_in_at<=?
    JOIN workforce_shift_assignments a ON a.id=s.assignment_id AND a.status='ACTIVE' AND a.staff_member_id=m.id AND a.center_id=s.center_id AND a.work_date=s.work_date
    JOIN workforce_shift_leader_responsibilities l ON l.id=? AND l.status='ACTIVE' AND l.shift_assignment_id=a.id AND l.center_id=a.center_id AND l.shift_template_id=a.shift_template_id AND l.work_date=a.work_date
    JOIN workforce_shift_templates t ON t.id=a.shift_template_id AND t.status='ACTIVE'
    JOIN centers c ON c.id=a.center_id AND c.status='active'
-   WHERE u.id=? AND u.status='active' AND m.id=? AND a.center_id=? AND a.shift_template_id=? AND a.work_date=?
-    AND (t.scope_type='GLOBAL' OR (t.scope_type='CENTER' AND t.center_id=c.id))`).bind(actor.sessionId,this.clock().toISOString(),actor.responsibilityId,actor.userId,actor.staffId,scope.centerId,scope.shiftTemplateId,scope.workDate).first();
+   WHERE m.status='active' AND m.id=? AND a.center_id=? AND a.shift_template_id=? AND a.work_date=?
+    AND (t.scope_type='GLOBAL' OR (t.scope_type='CENTER' AND t.center_id=c.id))`).bind(actor.sessionId,this.clock().toISOString(),actor.responsibilityId,actor.staffId,scope.centerId,scope.shiftTemplateId,scope.workDate).first();
   if(!row)throw rule("LEADER_CONTEXT_REQUIRED");
  }
  private async replay(db:D1Database,actor:StationActor,scope:StationShiftScope,key:string,fingerprint:string):Promise<CommittedStationShift|null>{
