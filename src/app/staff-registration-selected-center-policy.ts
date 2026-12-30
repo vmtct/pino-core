@@ -23,7 +23,9 @@ function denied(): never {
 
 // PAP-2943: exact founder-admitted PA capability snapshot. Fail closed on any role drift.
 export const PA_REGISTRATION_ROLE_KEY = "pa-staff";
+import { STATION_SHIFT_DEFAULTS } from "../modules/access-control/domain/station-shift-permissions";
 export const PA_REGISTRATION_PERMISSION_KEYS = [
+  ...STATION_SHIFT_DEFAULTS["pa-staff"],
   "billing.manage",
   "open_studio.manage",
   "open_studio.walkin_pass.consume",
