@@ -428,3 +428,37 @@ for(const role of ["manager","pa-staff"])test("real Center ACL and session bindi
  await assert.rejects(invoke("POST",body),e=>e.httpStatus===403);
  assert.equal(countAudit(f),1);
 });
+
+test("local workerd D1: 9 staff, 11 other-shift visits, blocked close and replay",async()=>{
+ const {Miniflare,convertV4MiniflareOptions}=await import("miniflare");
+ const mf=new Miniflare(convertV4MiniflareOptions({compatibilityDate:"2025-01-01",modules:true,script:"export default {fetch(){return new Response('ok')}}",d1Persist:false,host:"127.0.0.1",port:0,d1Databases:{DB:"station-local"}}));
+ const f=fixture();f.publish();
+ try{
+ const db=await mf.getD1Database("DB");
+ for(let i=0;i<11;i++)createRegistered(f,A,nextShift,30000+i*10);
+ const schema=f.db.prepare("SELECT name,type,sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid").all();
+ await db.batch(schema.map(r=>db.prepare(r.sql)));
+ for(const {name,type} of schema)if(type==="table"){
+  const rows=f.db.prepare("SELECT * FROM "+name).all();
+  for(const row of rows)await db.prepare("INSERT INTO "+name+" VALUES("+Object.keys(row).map(()=>"?").join(",")+")").bind(...Object.values(row)).run();
+ }
+ for(let i=0;i<8;i++){
+  const n=20000+i*10;
+  await db.batch([
+   db.prepare("INSERT INTO workforce_staff_members(id,status) VALUES(?,'active')").bind(uid(n)),
+   db.prepare("INSERT INTO workforce_shift_assignments VALUES(?,?,?,?,?,'ACTIVE')").bind(uid(n+1),uid(n),A,day,shift),
+   db.prepare("INSERT INTO workforce_timekeeping_sessions VALUES(?,?,?,?,?,'OPEN',?)").bind(uid(n+2),uid(n),uid(n+1),A,day,openAt)
+  ]);
+ }
+ let now=openAt;
+ const store=new StationShiftCommandStore(db,()=>new Date(now));
+ const opened=await store.execute(requestContext,stationActor,openCommand);
+ assert.equal(opened.stateVersion,1);
+ now=closeAt;
+ await assert.rejects(store.execute(requestContext,stationActor,closeCommand),/CHECKLIST_NOT_READY/);
+ await db.prepare("UPDATE workforce_timekeeping_sessions SET status='CLOSED' WHERE id<>?").bind(session).run();
+ const closed=await store.execute(requestContext,stationActor,closeCommand);
+ assert.deepEqual(await store.execute(requestContext,stationActor,closeCommand),closed);
+ assert.equal((await store.review(requestContext,staff,scope)).status,"CLOSED");
+ }finally{f.db.close();await mf.dispose()}
+});
