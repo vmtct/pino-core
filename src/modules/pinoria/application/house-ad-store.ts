@@ -9,6 +9,10 @@ type Input = Record<string, unknown>;
 const prefix = "private/pap1438/staging/";
 const MAX_VIDEO_BYTES = 20000000;
 const MAX_MEDIA_CHUNK_BYTES = 1048576;
+const MAX_UPLOAD_CHUNKS = 25;
+const MAX_PLAYLIST_ITEMS = 20;
+const UPLOAD_ID_RE = /^[a-zA-Z0-9_-]{16,64}$/;
+const SHA256_RE = /^[a-f0-9]{64}$/;
 function invalid(): never {
   throw new DomainError({ code: ErrorCode.InvalidInput, message: "Invalid TV ad request", category: "validation", httpStatus: 400 });
 }
@@ -73,10 +77,80 @@ export class HouseAdStore {
       return { revision, campaign: head?.campaign ?? null, versions: state.revisions.map(r =>
         ({revision:r.number, action:r.action, time:r.time})), receipts: state.receipts };
     }
+    if (action === "upload-chunk") {
+      fields(body,["uploadId","mime","chunkIndex","totalChunks","dataBase64"]);
+      const uploadId = body.uploadId;
+      const mime = body.mime;
+      if (typeof uploadId !== "string" || !UPLOAD_ID_RE.test(uploadId)) invalid();
+      if (mime !== "image/png" && mime !== "video/mp4") invalid();
+      const totalChunks = integer(body.totalChunks,1,MAX_UPLOAD_CHUNKS);
+      const chunkIndex = integer(body.chunkIndex,0,totalChunks - 1);
+      if (typeof body.dataBase64 !== "string" || body.dataBase64.length > 1400000) invalid();
+      let raw: string;
+      try { raw = atob(body.dataBase64); } catch { return invalid(); }
+      if (!raw.length || raw.length > MAX_MEDIA_CHUNK_BYTES) invalid();
+      const bytes = Uint8Array.from(raw, c => c.charCodeAt(0));
+      await this.bucket.put(`${this.root}uploads/${uploadId}/${chunkIndex}`, bytes, { httpMetadata: { contentType: "application/octet-stream" } });
+      return { uploadId, chunkIndex, received: true };
+    }
     const number = revision + 1, time = Date.now();
     if (body.expectedRevision !== revision) conflict();
     let campaign: AdCampaign | null = null;
-    if (action === "publish") {
+    if (action === "publish-playlist") {
+      fields(body,["expectedRevision","approved","startMs","endMs","gapMinutes","hourlyLimit","dailyLimit","items"]);
+      if (body.approved !== true) invalid();
+      const startMs = integer(body.startMs,1,Number.MAX_SAFE_INTEGER);
+      const endMs = integer(body.endMs,Math.max(startMs,time)+15000,Number.MAX_SAFE_INTEGER);
+      const gapMinutes = integer(body.gapMinutes,1,1440);
+      const hourlyLimit = integer(body.hourlyLimit,1,60);
+      const dailyLimit = integer(body.dailyLimit,1,1440);
+      if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > MAX_PLAYLIST_ITEMS) invalid();
+      const media = [];
+      for (const rawItem of body.items) {
+        const item = bodyOf(rawItem);
+        const mime = item.mime;
+        if (mime !== "image/png" && mime !== "video/mp4") invalid();
+        const seconds = integer(item.seconds,1,60);
+        const ext = mime === "video/mp4" ? ".mp4" : ".png";
+        const maxBytes = mime === "video/mp4" ? MAX_VIDEO_BYTES : 2000000;
+        let id: string;
+        let size: number;
+        if (typeof item.uploadId === "string") {
+          if (!UPLOAD_ID_RE.test(item.uploadId)) invalid();
+          const totalChunks = integer(item.totalChunks,1,MAX_UPLOAD_CHUNKS);
+          const parts: Uint8Array[] = [];
+          let total = 0;
+          for (let i = 0; i < totalChunks; i++) {
+            const obj = await this.bucket.get(`${this.root}uploads/${item.uploadId}/${i}`);
+            if (!obj) invalid();
+            const part = new Uint8Array(await obj.arrayBuffer());
+            total += part.byteLength;
+            if (total > maxBytes) invalid();
+            parts.push(part);
+          }
+          if (total < 16) invalid();
+          const merged = new Uint8Array(total);
+          let off = 0;
+          for (const p of parts) { merged.set(p, off); off += p.byteLength; }
+          id = await digest(merged);
+          size = merged.byteLength;
+          await this.bucket.put(this.root + id + ext, merged, { httpMetadata: { contentType: mime } });
+        } else if (typeof item.creativeId === "string" && SHA256_RE.test(item.creativeId)) {
+          const existing = await this.bucket.get(this.root + item.creativeId + ext);
+          if (!existing || existing.size < 16 || existing.size > maxBytes) invalid();
+          id = item.creativeId;
+          size = existing.size;
+        } else {
+          invalid();
+        }
+        media.push({ id, mime, bytes: size, seconds, approved: true });
+      }
+      campaign = {
+        id: "pilot-playlist", revision: number, centerId: this.target.selectedCenterId, policyRef: this.target.policyRef,
+        active: true, startMs, endMs, priority: 5, gapMinutes, hourlyLimit, dailyLimit,
+        weekdays: [0,1,2,3,4,5,6], windows: [], exclusions: [], media,
+      };
+    } else if (action === "publish") {
       fields(body,["expectedRevision","pngBase64","approved","startMs","endMs"]);
       if (body.approved !== true) invalid();
       const startMs = integer(body.startMs,1,Number.MAX_SAFE_INTEGER);

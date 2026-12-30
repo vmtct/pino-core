@@ -19,10 +19,10 @@ export async function dispatchHouseAds(env:Env, request:FounderRequest, principa
   access:Pick<AccessService,"authorizeFounderHo"|"hasFounderCenterAuthority"|"authorizeSurface"|"authorize">,
   caller: {surface:"HO"} | {surface:"TOS";proof:StaffMemberAccessProof|null;support:boolean}
 ):Promise<FounderResponse|null> {
-  const match = /^pinoria\/tv-ads\/house\/(head|publish|withdraw|rollback|next|media|start|finish)$/.exec(request.path.replace(/^\/+|\/+$/g, ""));
+  const match = /^pinoria\/tv-ads\/house\/(head|publish|publish-playlist|upload-chunk|withdraw|rollback|next|media|start|finish)$/.exec(request.path.replace(/^\/+|\/+$/g, ""));
   if (!match) return null;
   const action = match[1]!;
-  const admin = ["head","publish","withdraw","rollback"].includes(action);
+  const admin = ["head","publish","publish-playlist","upload-chunk","withdraw","rollback"].includes(action);
   const method = ["head","next","media"].includes(action) ? "GET" : "POST";
   if (env.APP_ENV !== "staging" || admin !== (caller.surface === "HO") || request.method.toUpperCase() !== method) denied();
   const body = bodyOf(request.body);

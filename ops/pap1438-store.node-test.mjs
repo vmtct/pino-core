@@ -123,3 +123,22 @@ test('mp4 video returns same-origin mediaUrl and serves exact byte range chunk',
  assert.deepEqual(Buffer.from(chunk.chunkBase64,'base64'),mp4.subarray(4,12));
  await assert.rejects(st.mediaChunk({...query,creativeId:'b'.repeat(64),offset:0,length:8}),{httpStatus:404});
 });
+
+test('upload-chunk and publish-playlist assemble MP4 + PNG playlist safely',async()=>{
+ const bucket=new Bucket();
+ const st=new HouseAdStore(bucket,target);
+ const mp4=Buffer.from('000000186674797069736f6d0000020069736f6d69736f32','hex');
+ const uploadId='upload-pilot-mp4-01';
+ assert.equal((await st.manage('upload-chunk',{...query,uploadId,mime:'video/mp4',chunkIndex:0,totalChunks:2,dataBase64:mp4.subarray(0,12).toString('base64')},'founder')).received,true);
+ assert.equal((await st.manage('upload-chunk',{...query,uploadId,mime:'video/mp4',chunkIndex:1,totalChunks:2,dataBase64:mp4.subarray(12).toString('base64')},'founder')).received,true);
+ const pub=await st.manage('publish-playlist',{
+  ...query,expectedRevision:0,approved:true,startMs:now-1000,endMs:now+3600000,
+  gapMinutes:1,hourlyLimit:30,dailyLimit:100,
+  items:[{uploadId,totalChunks:2,mime:'video/mp4',seconds:14}]
+ },'founder');
+ assert.equal(pub.revision,1);
+ assert.equal(pub.enabled,true);
+ const offered=(await st.playback('next',query)).ad;
+ assert.equal(offered.mime,'video/mp4');
+ assert.equal(offered.seconds,14);
+});
