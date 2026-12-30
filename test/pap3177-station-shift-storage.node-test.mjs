@@ -25,7 +25,7 @@ function fixture(){
     CREATE TABLE workforce_shift_assignments(id TEXT PRIMARY KEY,staff_member_id TEXT,center_id TEXT,work_date TEXT,shift_template_id TEXT,status TEXT);
     CREATE TABLE workforce_shift_leader_responsibilities(id TEXT PRIMARY KEY,shift_assignment_id TEXT,center_id TEXT,shift_template_id TEXT,work_date TEXT,status TEXT);
     CREATE TABLE workforce_timekeeping_sessions(id TEXT PRIMARY KEY,staff_member_id TEXT,assignment_id TEXT,center_id TEXT,work_date TEXT,status TEXT,check_in_at TEXT);
-    CREATE TABLE audit_events(id TEXT PRIMARY KEY,actor_type TEXT,actor_id TEXT,subject_type TEXT,subject_id TEXT,occurred_at TEXT,outcome TEXT,action TEXT);
+    CREATE TABLE audit_events(id TEXT PRIMARY KEY,actor_type TEXT,actor_id TEXT,subject_type TEXT,subject_id TEXT,occurred_at TEXT,outcome TEXT,action TEXT,request_id TEXT,environment TEXT,payload_json TEXT,schema_version INTEGER);
     CREATE TABLE student_visits(id TEXT PRIMARY KEY,student_profile_id TEXT,center_id TEXT,checked_in_at TEXT,checked_out_at TEXT,source_registration_id TEXT,version INTEGER);
     CREATE TABLE registrations(id TEXT PRIMARY KEY,resolved_student_profile_id TEXT,status TEXT,session_id TEXT);
     CREATE TABLE sessions(id TEXT PRIMARY KEY,center_id TEXT,local_date TEXT,scheduled_starts_local TEXT,scheduled_ends_local TEXT,status TEXT,running_class_id TEXT);
@@ -46,13 +46,13 @@ function fixture(){
   run("INSERT INTO workforce_shift_leader_responsibilities VALUES(?,?,?,?,?,'ACTIVE')",leader,assignment,A,shift,day);
   run("INSERT INTO workforce_timekeeping_sessions VALUES(?,?,?,?,?,'OPEN',?)",session,staff,assignment,A,day,openAt);
   db.exec(migration);
-  const adapter={prepare(sql){return{bind(...args){return{async first(){return db.prepare(sql).get(...args)??null;},async all(){return{success:true,results:db.prepare(sql).all(...args)};}};}};},async batch(statements){return Promise.all(statements.map(s=>s.all()));}};
+  const adapter={prepare(sql){return{bind(...args){return{async first(){return db.prepare(sql).get(...args)??null;},async all(){return{success:true,results:db.prepare(sql).all(...args)};}};}};},async batch(statements){db.exec("BEGIN");try{const results=[];for(const s of statements)results.push(await s.all());db.exec("COMMIT");return results;}catch(e){db.exec("ROLLBACK");throw e;}}};
   const publish=(version=1,value=items,template=shift,at=openAt)=>run("INSERT INTO workforce_station_shift_checklist_revisions VALUES(?,?,?,?,?)",template,version,JSON.stringify(value),user,at);
   const transition=(phase,patch={})=>{
     const v=phase==="OPEN"?1:2,at=phase==="OPEN"?openAt:closeAt,id=uid(100+v),audit=uid(200+v);
     const data={id,center:A,template:shift,workDate:day,v,phase,config:1,user,staff,session,leader,at,checks:checks(phase),audit,key:String(v).repeat(64),fingerprint:"a".repeat(64),...patch};
     db.exec("BEGIN");try{
-      if(!patch.noAudit)run("INSERT INTO audit_events VALUES(?,'user',?,'station_shift_transition',?,?,'succeeded',?)",data.audit,data.user,data.id,data.at,phase==="OPEN"?"WORKFORCE_STATION_SHIFT_OPENED":"WORKFORCE_STATION_SHIFT_CLOSED");
+      if(!patch.noAudit)run("INSERT INTO audit_events(id,actor_type,actor_id,subject_type,subject_id,occurred_at,outcome,action) VALUES(?,'user',?,'station_shift_transition',?,?,'succeeded',?)",data.audit,data.user,data.id,data.at,phase==="OPEN"?"WORKFORCE_STATION_SHIFT_OPENED":"WORKFORCE_STATION_SHIFT_CLOSED");
       run("INSERT INTO workforce_station_shift_transitions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",data.id,data.center,data.template,data.workDate,data.v,data.phase,data.config,data.user,data.staff,data.session,data.leader,data.at,JSON.stringify(data.checks),data.audit,data.key,data.fingerprint);
       db.exec("COMMIT");
     }catch(e){db.exec("ROLLBACK");throw e;}
@@ -165,4 +165,138 @@ test("operational projection reads actual class and staff receipts; no fake succ
  f.run("UPDATE workforce_timekeeping_sessions SET status='CLOSED' WHERE id=?",session2);
  const afterClose=await projection.observe(scope,"CLOSE",staff,closeAt);
  assert.deepEqual(afterClose,[{key:"ALL_CLASSES_CLOSED",status:"AVAILABLE",total:1,satisfied:1},{key:"OTHER_STAFF_CHECKED_OUT",status:"AVAILABLE",total:1,satisfied:1},{key:"ALL_LEARNERS_CHECKED_OUT",status:"AVAILABLE",total:0,satisfied:0}]);
+});
+
+// PAP-3177: exact server evidence replay in the same transaction as writes.
+import {StationShiftReadGuard} from "../src/modules/workforce/application/station-shift-read-guard.ts";
+import {StationShiftVisitEvidenceReader} from "../src/modules/participation/application/station-shift-visit-evidence-reader.ts";
+
+const guardedAudit=(f,id=uid(9001))=>f.adapter.prepare("INSERT INTO audit_events(id,actor_type,actor_id,subject_type,subject_id,occurred_at,outcome,action) VALUES(?,'user',?,'station_shift_transition',?,?,'succeeded','WORKFORCE_STATION_SHIFT_CLOSED')").bind(id,user,uid(9002),closeAt);
+const countAudit=f=>f.db.prepare("SELECT COUNT(*) n FROM audit_events").get().n;
+test("guarded transaction accepts identical source rows and seals once",async()=>{
+ const f=fixture(),guard=new StationShiftReadGuard(f.adapter);
+ await guard.prepare("SELECT id,status FROM centers WHERE id=?").bind(A).first();
+ await guard.commit([guardedAudit(f)]);
+ assert.equal(countAudit(f),1);
+ await assert.rejects(guard.commit([guardedAudit(f,uid(9003))]),/STATION_EVIDENCE_GUARD_UNAVAILABLE/);
+});
+test("changed source aborts the same batch, including all audit writes",async()=>{
+ const f=fixture(),guard=new StationShiftReadGuard(f.adapter);
+ await guard.prepare("SELECT status FROM workforce_timekeeping_sessions WHERE id=?").bind(session).first();
+ f.run("UPDATE workforce_timekeeping_sessions SET status='CLOSED' WHERE id=?",session);
+ await assert.rejects(guard.commit([guardedAudit(f)]),/malformed JSON/i);
+ assert.equal(countAudit(f),0);
+});
+test("empty read detects new rows after observation, without blocking unrelated centers",async()=>{
+ const f=fixture(),guard=new StationShiftReadGuard(f.adapter);
+ assert.equal((await guard.prepare("SELECT id FROM student_visits WHERE center_id=?").bind(A).all()).results.length,0);
+ f.run("INSERT INTO student_visits VALUES(?,?,?,?,NULL,NULL,1)",uid(9010),uid(9011),B,closeAt);
+ await guard.commit([guardedAudit(f)]);assert.equal(countAudit(f),1);
+ const guard2=new StationShiftReadGuard(f.adapter);
+ await guard2.prepare("SELECT id FROM student_visits WHERE center_id=?").bind(A).all();
+ f.run("INSERT INTO student_visits VALUES(?,?,?,?,NULL,NULL,1)",uid(9012),uid(9013),A,closeAt);
+ await assert.rejects(guard2.commit([guardedAudit(f,uid(9014))]),/malformed JSON/i);
+ assert.equal(countAudit(f),1);
+});
+test("NULL and duplicate result multiplicity are compared",async()=>{
+ const f=fixture(),guard=new StationShiftReadGuard(f.adapter);
+ await guard.prepare("SELECT center_id FROM workforce_shift_templates").all();
+ f.run("INSERT INTO workforce_shift_templates VALUES(?,'GLOBAL',NULL,'17:30','21:00','ACTIVE')",uid(9020));
+ await assert.rejects(guard.commit([guardedAudit(f)]),/malformed JSON/i);
+ assert.equal(countAudit(f),0);
+});
+test("malicious or unsupported write through projection guard poisons observation",async()=>{
+ const f=fixture(),guard=new StationShiftReadGuard(f.adapter);
+ await guard.prepare("SELECT id FROM centers WHERE id=?").bind(A).first();
+ assert.throws(()=>guard.prepare("UPDATE centers SET status='inactive'"),/STATION_EVIDENCE_GUARD_UNAVAILABLE/);
+ await assert.rejects(guard.commit([guardedAudit(f)]),/STATION_EVIDENCE_GUARD_UNAVAILABLE/);
+ assert.equal(countAudit(f),0);
+});
+test("guarded operational projection detects check-in during a close command",async()=>{
+ const f=fixture(),guard=new StationShiftReadGuard(f.adapter);
+ const facts=await new StationShiftOperationalProjection(guard).observe(scope,"CLOSE",staff,closeAt);
+ assert.deepEqual(facts,[{key:"ALL_CLASSES_CLOSED",status:"AVAILABLE",total:0,satisfied:0},{key:"OTHER_STAFF_CHECKED_OUT",status:"AVAILABLE",total:0,satisfied:0},{key:"ALL_LEARNERS_CHECKED_OUT",status:"AVAILABLE",total:0,satisfied:0}]);
+ f.run("INSERT INTO student_visits VALUES(?,?,?,?,NULL,NULL,1)",uid(9030),uid(9031),A,"2026-12-30T14:00:00.001Z");
+ await assert.rejects(guard.commit([guardedAudit(f)]),/malformed JSON/i);
+ assert.equal(countAudit(f),0);
+ assert.equal((await new StationShiftVisitEvidenceReader(f.adapter).read(A,day,closeAt)).complete,false);
+});
+test("guarded projection rejects source drift for a registered current-shift learner",async()=>{
+ const f=fixture(),learner=createRegistered(f,A,shift,9100,closeAt);
+ const guard=new StationShiftReadGuard(f.adapter),projection=new StationShiftLearnerProjection(guard);
+ assert.deepEqual(await projection.fact(scope,closeAt),{key:"ALL_LEARNERS_CHECKED_OUT",status:"AVAILABLE",total:1,satisfied:1});
+ f.run("UPDATE student_visits SET checked_out_at=NULL,version=version+1 WHERE id=?",learner.vis);
+ await assert.rejects(guard.commit([guardedAudit(f)]),/malformed JSON/i);assert.equal(countAudit(f),0);
+});
+test("guarded batch rolls back an audit if a later transition statement fails",async()=>{
+ const f=fixture(),guard=new StationShiftReadGuard(f.adapter);
+ await guard.prepare("SELECT id FROM centers WHERE id=?").bind(A).first();
+ await assert.rejects(guard.commit([guardedAudit(f),guardedAudit(f)]),/UNIQUE/i);
+ assert.equal(countAudit(f),0);
+});
+
+import {StationShiftCommandStore} from "../src/modules/workforce/application/station-shift-command-store.ts";
+const requestContext={requestId:uid(9300),environment:"staging",actor:{actorType:"user",actorId:user,subject:"synthetic-staff"}};
+const stationActor={userId:user,staffId:staff,sessionId:session,responsibilityId:leader,scope,activeLeader:true,openSession:true};
+const openCommand={scope,phase:"OPEN",expectedStateVersion:0,expectedConfigId:shift,expectedConfigVersion:1,checkedItemIds:["UNIFORM"],idempotencyKey:"open-1"};
+const closeCommand={...openCommand,phase:"CLOSE",expectedStateVersion:1,checkedItemIds:[],idempotencyKey:"close-1"};
+const countTransitions=f=>f.db.prepare("SELECT COUNT(*) n FROM workforce_station_shift_transitions").get().n;
+test("internal command commits actual source facts, audit, state and exact replay",async()=>{
+ const f=fixture();f.publish();let now=openAt;
+ const store=new StationShiftCommandStore(f.adapter,()=>new Date(now));
+ const opened=await store.execute(requestContext,stationActor,openCommand);
+ assert.equal(opened.stateVersion,1);assert.equal(opened.phase,"OPEN");assert.equal(countTransitions(f),1);assert.equal(countAudit(f),1);
+ assert.deepEqual(await store.execute(requestContext,stationActor,openCommand),opened);
+ assert.equal(countTransitions(f),1);assert.equal(countAudit(f),1);
+ await assert.rejects(store.execute(requestContext,stationActor,{...openCommand,checkedItemIds:[]}),/IDEMPOTENCY_CONFLICT/);
+ now=closeAt;const closed=await store.execute(requestContext,stationActor,closeCommand);assert.equal(closed.stateVersion,2);
+ assert.deepEqual(await store.execute(requestContext,stationActor,closeCommand),closed);
+ assert.equal(countTransitions(f),2);assert.equal(countAudit(f),2);
+ const state=await new StationShiftStateReader(f.adapter).read(scope);assert.equal(state.status,"CLOSED");
+});
+test("command is self only, rejects support delegation and wrong center before replay",async()=>{
+ const f=fixture();f.publish();const store=new StationShiftCommandStore(f.adapter,()=>new Date(openAt));
+ await assert.rejects(store.execute({...requestContext,actor:{...requestContext.actor,actorId:uid(9301)}},stationActor,openCommand),/LEADER_CONTEXT_REQUIRED/);
+ await assert.rejects(store.execute({...requestContext,actor:{...requestContext.actor,support:{sessionId:uid(9302)}}},stationActor,openCommand),/LEADER_CONTEXT_REQUIRED/);
+ await assert.rejects(store.execute(requestContext,{...stationActor,scope:{...scope,centerId:B}},{...openCommand,scope:{...scope,centerId:B}}),/LEADER_CONTEXT_REQUIRED/);
+ assert.equal(countTransitions(f),0);assert.equal(countAudit(f),0);
+});
+test("command rejects stale or incomplete facts without any audit or receipt",async()=>{
+ const f=fixture();f.publish();const store=new StationShiftCommandStore(f.adapter,()=>new Date(openAt));
+ await assert.rejects(store.execute(requestContext,stationActor,{...openCommand,checkedItemIds:[]}),/CHECKLIST_NOT_READY/);
+ await assert.rejects(store.execute(requestContext,stationActor,{...openCommand,expectedConfigVersion:2}),/STALE_CONFIG/);
+ assert.equal(countTransitions(f),0);assert.equal(countAudit(f),0);
+});
+test("command refuses new open visit at commit and leaves station OPEN",async()=>{
+ const f=fixture();f.publish();await new StationShiftCommandStore(f.adapter,()=>new Date(openAt)).execute(requestContext,stationActor,openCommand);
+ let inserted=false;
+ const race={prepare:sql=>f.adapter.prepare(sql),batch:async statements=>{
+  if(statements.length>5&&!inserted){inserted=true;f.run("INSERT INTO student_visits VALUES(?,?,?,?,NULL,NULL,1)",uid(9401),uid(9402),A,"2026-12-30T14:00:00.001Z");}
+  return f.adapter.batch(statements);
+ }};
+ const store=new StationShiftCommandStore(race,()=>new Date(closeAt));
+ await assert.rejects(store.execute(requestContext,stationActor,closeCommand),/STATION_TRANSITION_NOT_COMMITTED/);
+ assert.equal(inserted,true);assert.equal(countTransitions(f),1);assert.equal(countAudit(f),1);
+ assert.equal((await new StationShiftStateReader(f.adapter).read(scope)).status,"OPEN");
+});
+test("replay requires current valid self context: personal checkout revokes it",async()=>{
+ const f=fixture();f.publish();const store=new StationShiftCommandStore(f.adapter,()=>new Date(openAt));
+ await store.execute(requestContext,stationActor,openCommand);
+ f.run("UPDATE workforce_timekeeping_sessions SET status='CLOSED' WHERE id=?",session);
+ await assert.rejects(store.execute(requestContext,stationActor,openCommand),/LEADER_CONTEXT_REQUIRED/);
+ assert.equal(countTransitions(f),1);assert.equal(countAudit(f),1);
+});
+
+test("read-set budget exhaustion is fail closed, never an incomplete commit",async()=>{
+ const f=fixture(),guard=new StationShiftReadGuard(f.adapter);
+ for(let i=0;i<200;i++)await guard.prepare("SELECT id FROM centers WHERE id=?").bind(A).first();
+ await assert.rejects(guard.prepare("SELECT id FROM centers WHERE id=?").bind(A).first(),/STATION_EVIDENCE_GUARD_UNAVAILABLE/);
+ await assert.rejects(guard.commit([guardedAudit(f)]),/STATION_EVIDENCE_GUARD_UNAVAILABLE/);
+ assert.equal(countAudit(f),0);
+});
+test("first read with ambiguous multiple rows is rejected rather than ordered by accident",async()=>{
+ const f=fixture(),guard=new StationShiftReadGuard(f.adapter);
+ await assert.rejects(guard.prepare("SELECT id FROM centers").first(),/STATION_EVIDENCE_GUARD_UNAVAILABLE/);
+ await assert.rejects(guard.commit([guardedAudit(f)]),/STATION_EVIDENCE_GUARD_UNAVAILABLE/);
+ assert.equal(countAudit(f),0);
 });

@@ -124,3 +124,27 @@ must resolve/persist attribution evidence where necessary and guard source
 changes atomically before exposing any write endpoint. No backfill of
 uncertain historical records, no production/real learner mutation and no
 new UI without the applicable gates.
+
+### Atomic command contract
+
+The internal command reconstructs state, checklist revision and operational
+facts from the server in a request-local read set. The read set is sealed and
+re-evaluated inside the same database batch as the audit and transition. An
+empty result is checked for newly appearing rows; changes in row values or
+multiplicity cause a SQL failure and rollback of all writes. Evidence rows
+remain request-local, never in the receipt or generic audit. A bounded read set
+or an expired observation fails closed; no unguarded retry is permitted.
+An open visit with a timestamp later than the current command observation is
+not silently omitted; the observation is unavailable until refreshed.
+
+Idempotency is actor-scoped and uses a hashed caller token and canonical
+request fingerprint. Same request returns the exact receipt; different input
+under the same token is a conflict. A replay still requires current valid self
+leader context. The internal candidate denies support impersonation and
+verifies the exact active staff, assignment, leader responsibility and personal
+session. This is defense in depth, not a substitute for feature-owned ACL.
+
+Before external API admission, qualify the read-set bounds on operational
+Center sizes and actual D1, persist/reconcile stable learner ownership where
+necessary, and admit the exact feature ACL and its runtime route contracts.
+HO checklist configuration remains a separately gated native surface.

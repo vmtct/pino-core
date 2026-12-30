@@ -35,8 +35,8 @@ export class StationShiftVisitEvidenceReader{
     const timeZone=center.time_zone;
     const start=localWindowToUtc(workDate,"00:00","00:01",timeZone).utcInterval.startsAt;
     const end=localWindowToUtc(addLocalDays(workDate,1),"00:00","00:01",timeZone).utcInterval.startsAt;
-    const rows=(await this.db.prepare("SELECT id,student_profile_id,center_id,checked_in_at,checked_out_at,source_registration_id,version FROM student_visits WHERE center_id=? AND checked_in_at<=? AND (checked_out_at IS NULL OR checked_out_at>? OR (checked_in_at>=? AND checked_in_at<?)) ORDER BY id LIMIT 2001").bind(centerId,now,now,start,end).all<VisitEvidenceRow>()).results;
-    if(rows.length>2000)return {complete:false,timeZone,visits:[],arrivals:[],classes:[]};
+    const rows=(await this.db.prepare("SELECT id,student_profile_id,center_id,checked_in_at,checked_out_at,source_registration_id,version FROM student_visits WHERE center_id=? AND (checked_in_at<=? OR checked_out_at IS NULL) AND (checked_out_at IS NULL OR checked_out_at>? OR (checked_in_at>=? AND checked_in_at<?)) ORDER BY id LIMIT 2001").bind(centerId,now,now,start,end).all<VisitEvidenceRow>()).results;
+    if(rows.length>2000||rows.some(row=>row.checked_in_at>now))return {complete:false,timeZone,visits:[],arrivals:[],classes:[]};
     const arrivals=rows.map(row=>stationVisitArrival(row,timeZone));
     // Source registration is stronger than planned placement; no fallback when
     // a registration exists but cannot be matched to the exact learner/session.

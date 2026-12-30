@@ -1,0 +1,91 @@
+/** PAP-3177: internal command candidate, not mounted in HTTP.
+ * Caller must first enforce the feature-owned permission and exact Center ACL.
+ * This service additionally verifies the real self actor, active leader duty
+ * and open personal session, evaluates only server evidence, then commits
+ * source guards, one audit and one immutable receipt in a D1 transaction.
+ */
+import type {RequestContext} from "../../../app/request-context";
+import {createAuditEvent} from "../../../platform/audit/audit-factory";
+import {AuditRepository} from "../../../platform/audit/audit-repository";
+import {createCanonicalId,parseCanonicalId} from "../../../platform/ids/canonical-id";
+import {planStationTransition,StationShiftRuleError,type StationActor,type StationCheck,type StationShiftPhase,type StationShiftScope} from "../domain/station-shift";
+import {StationShiftStateReader} from "./station-shift-state-reader";
+import {StationShiftOperationalProjection} from "./station-shift-operational-projection";
+import {StationShiftReadGuard} from "./station-shift-read-guard";
+
+export type StationShiftCommand=Readonly<{
+ scope:StationShiftScope;phase:StationShiftPhase;expectedStateVersion:number;expectedConfigId:string;expectedConfigVersion:number;
+ checkedItemIds:readonly string[];idempotencyKey:string;
+}>;
+export type CommittedStationShift=Readonly<{
+ id:string;scope:StationShiftScope;phase:StationShiftPhase;stateVersion:1|2;configId:string;configVersion:number;occurredAt:string;checks:readonly StationCheck[];
+}>;
+type Stored={id:string;center_id:string;shift_template_id:string;work_date:string;phase:StationShiftPhase;version:1|2;config_version:number;occurred_at:string;checks_json:string;request_fingerprint:string};
+const rule=(code:string)=>new StationShiftRuleError(code);
+const validManualIds=(ids:readonly string[]):boolean=>Array.isArray(ids)&&ids.length<=100&&ids.every(x=>typeof x==="string"&&x.length<=200);
+async function sha256(s:string):Promise<string>{
+ const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s));
+ return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+}
+const exactScope=(a:StationShiftScope,b:StationShiftScope)=>a.centerId===b.centerId&&a.shiftTemplateId===b.shiftTemplateId&&a.workDate===b.workDate;
+
+export class StationShiftCommandStore{
+ constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
+ private async actor(db:D1Database,scope:StationShiftScope,context:RequestContext,actor:StationActor):Promise<void>{
+  if(context.actor?.actorType!=="user"||context.actor.support||context.actor.actorId!==actor.userId||
+    !actor.activeLeader||!actor.openSession||!exactScope(scope,actor.scope))throw rule("LEADER_CONTEXT_REQUIRED");
+  const row=await db.prepare(`SELECT l.id FROM access_users u
+   JOIN workforce_staff_members m ON m.id=u.staff_member_id AND m.status='active'
+   JOIN workforce_timekeeping_sessions s ON s.id=? AND s.staff_member_id=m.id AND s.status='OPEN' AND s.check_in_at<=?
+   JOIN workforce_shift_assignments a ON a.id=s.assignment_id AND a.status='ACTIVE' AND a.staff_member_id=m.id AND a.center_id=s.center_id AND a.work_date=s.work_date
+   JOIN workforce_shift_leader_responsibilities l ON l.id=? AND l.status='ACTIVE' AND l.shift_assignment_id=a.id AND l.center_id=a.center_id AND l.shift_template_id=a.shift_template_id AND l.work_date=a.work_date
+   JOIN workforce_shift_templates t ON t.id=a.shift_template_id AND t.status='ACTIVE'
+   JOIN centers c ON c.id=a.center_id AND c.status='active'
+   WHERE u.id=? AND u.status='active' AND m.id=? AND a.center_id=? AND a.shift_template_id=? AND a.work_date=?
+    AND (t.scope_type='GLOBAL' OR (t.scope_type='CENTER' AND t.center_id=c.id))`).bind(actor.sessionId,this.clock().toISOString(),actor.responsibilityId,actor.userId,actor.staffId,scope.centerId,scope.shiftTemplateId,scope.workDate).first();
+  if(!row)throw rule("LEADER_CONTEXT_REQUIRED");
+ }
+ private async replay(db:D1Database,actor:StationActor,scope:StationShiftScope,key:string,fingerprint:string):Promise<CommittedStationShift|null>{
+  const row=await db.prepare(`SELECT id,center_id,shift_template_id,work_date,phase,version,config_version,occurred_at,checks_json,request_fingerprint
+   FROM workforce_station_shift_transitions WHERE actor_user_id=? AND idempotency_key_hash=?`).bind(actor.userId,key).first<Stored>();
+  if(!row)return null;
+  if(row.request_fingerprint!==fingerprint||!exactScope(scope,{centerId:row.center_id,shiftTemplateId:row.shift_template_id,workDate:row.work_date}))throw rule("IDEMPOTENCY_CONFLICT");
+  return {id:row.id,scope:{...scope},phase:row.phase,stateVersion:row.version,configId:row.shift_template_id,configVersion:row.config_version,occurredAt:row.occurred_at,checks:JSON.parse(row.checks_json) as StationCheck[]};
+ }
+ async execute(context:RequestContext,actor:StationActor,command:StationShiftCommand):Promise<CommittedStationShift>{
+  const {scope,phase,expectedStateVersion,expectedConfigId,expectedConfigVersion,checkedItemIds,idempotencyKey}=command;
+  if((phase!=="OPEN"&&phase!=="CLOSE")||typeof idempotencyKey!=="string"||idempotencyKey.length<1||idempotencyKey.length>200||
+   !validManualIds(checkedItemIds)||
+   !Number.isSafeInteger(expectedStateVersion)||!Number.isSafeInteger(expectedConfigVersion))throw rule("INVALID_COMMAND");
+  parseCanonicalId(scope.centerId);parseCanonicalId(scope.shiftTemplateId);parseCanonicalId(actor.userId);
+  const key=await sha256(idempotencyKey),fingerprint=await sha256(JSON.stringify([scope.centerId,scope.shiftTemplateId,scope.workDate,phase,expectedStateVersion,expectedConfigId,expectedConfigVersion,[...checkedItemIds].sort()]));
+  const guard=new StationShiftReadGuard(this.db);
+  await this.actor(guard,scope,context,actor);
+  const replay=await this.replay(guard,actor,scope,key,fingerprint);if(replay)return replay;
+  const now=this.clock().toISOString(),reader=new StationShiftStateReader(guard);
+  const current=await reader.read(scope);
+  const activeConfig=current.status==="PENDING_OPEN"?await reader.config(scope.shiftTemplateId):undefined;
+  const facts=await new StationShiftOperationalProjection(guard).observe(scope,phase,actor.staffId,now);
+  const {receipt}=planStationTransition({current,phase,actor,now,...(activeConfig?{activeConfig}:{}),expectedStateVersion,expectedConfigId,expectedConfigVersion,checkedItemIds,observation:{scope,observedAt:now,facts}});
+  const id=createCanonicalId<"station_shift_transition">(),audit=createAuditEvent(context,
+   phase==="OPEN"?"WORKFORCE_STATION_SHIFT_OPENED":"WORKFORCE_STATION_SHIFT_CLOSED","station_shift_transition",id,
+   {centerId:scope.centerId,shiftTemplateId:scope.shiftTemplateId,workDate:scope.workDate,configVersion:receipt.configVersion,stateVersion:receipt.stateVersion},
+   {type:"user",id:parseCanonicalId(actor.userId)},now);
+  // Bounded request snapshot. A retry gets a fresh observation, never an
+  // unguarded second write. Actual actor and configuration CAS are also in SQL.
+  if(this.clock().getTime()-Date.parse(now)>10_000)throw rule("STATION_OBSERVATION_EXPIRED");
+  try{
+   await guard.commit([new AuditRepository(this.db).prepareAppend(audit),
+    this.db.prepare(`INSERT INTO workforce_station_shift_transitions(id,center_id,shift_template_id,work_date,version,phase,config_version,actor_user_id,staff_member_id,timekeeping_session_id,responsibility_id,occurred_at,checks_json,audit_event_id,idempotency_key_hash,request_fingerprint)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id,scope.centerId,scope.shiftTemplateId,scope.workDate,receipt.stateVersion,phase,receipt.configVersion,actor.userId,actor.staffId,actor.sessionId,actor.responsibilityId,now,JSON.stringify(receipt.checks),audit.id,key,fingerprint)]);
+  }catch{
+   // A concurrent identical request may have committed. Recheck actor before
+   // returning the exact prior receipt, including after a transport failure.
+   await this.actor(this.db,scope,context,actor);
+   const committed=await this.replay(this.db,actor,scope,key,fingerprint);
+   if(committed)return committed;
+   throw rule("STATION_TRANSITION_NOT_COMMITTED");
+  }
+  return {id,scope:{...scope},phase,stateVersion:receipt.stateVersion,configId:receipt.configId,configVersion:receipt.configVersion,occurredAt:now,checks:receipt.checks};
+ }
+}
