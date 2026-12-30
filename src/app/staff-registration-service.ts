@@ -300,7 +300,7 @@ export class StaffRegistrationService {
     }
     const centerPolicy = new StaffRegistrationCenterPolicy(this.db, this.access);
     const scoped = input.centerReview;
-    let scopedRoleKeys: readonly string[] = [];
+    let scopedRoleKeys: readonly string[]|"pa-staff" = [];
     if (scoped) {
       await centerPolicy.requireReviewTarget(principal, scoped.centerId, requestId);
       if (!Number.isSafeInteger(scoped.expectedVersion) || scoped.expectedVersion < 1) invalid("Expected registration version is required");

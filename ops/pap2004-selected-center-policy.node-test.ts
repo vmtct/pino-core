@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { StaffRegistrationCenterPolicy,eligibleRegistrationStaffRole,PA_REGISTRATION_PERMISSION_KEYS,registrationCenter,STAFF_REGISTRATION_VIEW,STAFF_REGISTRATION_REVIEW } from "../src/app/staff-registration-selected-center-policy";
+import { StaffRegistrationCenterPolicy,eligibleRegistrationStaffRole,registrationCenter,STAFF_REGISTRATION_VIEW,STAFF_REGISTRATION_REVIEW } from "../src/app/staff-registration-selected-center-policy";
 import { getPermissionDefinition } from "../src/modules/access-control/domain/permission-registry";
 import { parseCanonicalId } from "../src/platform/ids/canonical-id";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
@@ -32,18 +32,17 @@ void test("canonical Staff Center role permits only exact bounded session roster
     assert.equal(eligibleRegistrationStaffRole(role([...safe,key])),false);
 });
 
-void test("PA eligibility pins identity, capability limits and Center compatibility",()=>{
-  const keys=[...PA_REGISTRATION_PERMISSION_KEYS];
-  assert.equal(keys.length,68);
-  assert.equal(eligibleRegistrationStaffRole(role(keys.reverse(),"active","pa-staff")),true);
-  for(const v of [role(keys,"active","another-role"),role(keys,"archived","pa-staff"),role(keys.filter(k=>k!=="staff.schedule.view_self"),"active","pa-staff"),role([...keys,"team.bo.access"],"active","pa-staff"),role([...keys.slice(1),keys[1]!],"active","pa-staff"),role([],"active","pa-staff")])
-    assert.equal(eligibleRegistrationStaffRole(v),false);
+void test("PA eligibility follows active role identity independently of HO permissions",()=>{
+ for(const keys of [[],["student.visit.manage"],["staff.schedule.view_self","billing.manage"]]){
+  assert.equal(eligibleRegistrationStaffRole(role(keys,"active","pa-staff")),true);
+  assert.equal(eligibleRegistrationStaffRole(role(keys,"archived","pa-staff")),false);
+ }
 });
 void test("PA assignment is one new same-Center grant only",async()=>{
-  const keys=[...PA_REGISTRATION_PERMISSION_KEYS];
+  const keys=[...["staff.schedule.view_self","billing.manage"]];
   const {policy}=setup({keys,roleKey:"pa-staff"});
   const a={roleId,scopeType:"CENTER" as const,scopeId:center};
-  assert.deepEqual(await policy.requireStaffAssignment(center,[a]),keys);
+  assert.deepEqual(await policy.requireStaffAssignment(center,[a]),"pa-staff");
   for(const assignments of [[a,a],[{...a,scopeId:other}],[{...a,scopeType:"GLOBAL" as const,scopeId:null}]])
     await assert.rejects(policy.requireStaffAssignment(center,assignments));
   await assert.rejects(policy.requireStaffAssignment(center,[a],id(8)));
