@@ -32,11 +32,11 @@ void test("canonical Staff Center role permits only exact bounded session roster
     assert.equal(eligibleRegistrationStaffRole(role([...safe,key])),false);
 });
 
-void test("PA eligibility pins identity, exact composition and Center compatibility",()=>{
+void test("PA eligibility pins identity, capability limits and Center compatibility",()=>{
   const keys=[...PA_REGISTRATION_PERMISSION_KEYS];
   assert.equal(keys.length,68);
   assert.equal(eligibleRegistrationStaffRole(role(keys.reverse(),"active","pa-staff")),true);
-  for(const v of [role(keys,"active","another-role"),role(keys,"archived","pa-staff"),role(keys.slice(1),"active","pa-staff"),role([...keys,"team.bo.access"],"active","pa-staff"),role([...keys.slice(1),keys[1]!],"active","pa-staff"),role(safe,"active","pa-staff")])
+  for(const v of [role(keys,"active","another-role"),role(keys,"archived","pa-staff"),role(keys.filter(k=>k!=="staff.schedule.view_self"),"active","pa-staff"),role([...keys,"team.bo.access"],"active","pa-staff"),role([...keys.slice(1),keys[1]!],"active","pa-staff"),role([],"active","pa-staff")])
     assert.equal(eligibleRegistrationStaffRole(v),false);
 });
 void test("PA assignment is one new same-Center grant only",async()=>{

@@ -75,3 +75,12 @@ void test("identical PA permissions under other role key do not admit guard",()=
  const {db,run}=fixture("other",PA_REGISTRATION_PERMISSION_KEYS);
  assert.throws(run,/constraint/i); db.close();
 });
+
+for(const keys of [staffKeys,["staff.schedule.view_self","student.visit.view"]]){
+ void test("PA subset chosen in HO stays valid until a concurrent grant changes",()=>{
+  const {db,run}=fixture("pa-staff",keys);
+  try{run();db.exec("DELETE FROM sentinel");db.exec("DELETE FROM access_role_permissions WHERE role_id IN (SELECT id FROM access_roles WHERE role_key='pa-staff')");
+   assert.throws(run,/constraint/i);
+  }finally{db.close()}
+ });
+}

@@ -21,7 +21,7 @@ function denied(): never {
   throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Staff registration is outside authorized Center or Staff role scope",category:"forbidden",httpStatus:403});
 }
 
-// PAP-2943: exact founder-admitted PA capability snapshot. Fail closed on any role drift.
+// PAP-2943: approved capability ceiling. HO owns the actual grants, never auto-fill them.
 export const PA_REGISTRATION_ROLE_KEY = "pa-staff";
 import { STATION_SHIFT_DEFAULTS } from "../modules/access-control/domain/station-shift-permissions";
 export const PA_REGISTRATION_PERMISSION_KEYS = [
@@ -95,15 +95,15 @@ export const PA_REGISTRATION_PERMISSION_KEYS = [
   "workforce.training.view_self",
 ] as const;
 const paPermissionSet: ReadonlySet<string> = new Set(PA_REGISTRATION_PERMISSION_KEYS);
-function exactPaPermissions(keys: readonly string[]): boolean {
-  return keys.length === paPermissionSet.size && new Set(keys).size === paPermissionSet.size
+function allowedPaPermissions(keys: readonly string[]): boolean {
+  return keys.includes("staff.schedule.view_self") && new Set(keys).size === keys.length
     && keys.every(key => paPermissionSet.has(key) && getPermissionDefinition(key)?.allowedScopes.includes("CENTER"));
 }
 
-/** Legacy Staff composition or the exact explicitly admitted PA role; never a role-name prefix. */
+/** Legacy Staff composition or the active HO-configured PA role within its approved ceiling; never a role-name prefix. */
 export function eligibleRegistrationStaffRole(role: { roleKey: string; status: string; permissionKeys: readonly string[] }): boolean {
   if (role.roleKey === PA_REGISTRATION_ROLE_KEY) {
-    return role.status === "active" && exactPaPermissions(role.permissionKeys);
+    return role.status === "active" && allowedPaPermissions(role.permissionKeys);
   }
   return role.status === "active" && role.roleKey !== "founder"
     && role.permissionKeys.includes("staff.schedule.view_self")
@@ -153,13 +153,12 @@ export class StaffRegistrationCenterPolicy {
     approval?:{roleId:string; permissionKeys:readonly string[]}):D1PreparedStatement {
     if (principal.externalProvider==="support" || !isCanonicalId(requestId) ||
       !Number.isSafeInteger(expectedVersion) || expectedVersion<1) denied();
-    const exactPa = approval !== undefined && exactPaPermissions(approval.permissionKeys);
-    if (approval && (!isCanonicalId(approval.roleId) || !eligibleRegistrationStaffRole({
-      roleKey: exactPa ? PA_REGISTRATION_ROLE_KEY : "candidate", status:"active", permissionKeys:approval.permissionKeys
-    }))) denied();
+    const pa = approval !== undefined && allowedPaPermissions(approval.permissionKeys);
+    const staff = approval !== undefined && eligibleRegistrationStaffRole({roleKey:"candidate",status:"active",permissionKeys:approval.permissionKeys});
+    if (approval && (!isCanonicalId(approval.roleId) || (!pa && !staff))) denied();
     const eligibleRoleSql = approval ? `AND EXISTS (
       SELECT 1 FROM access_roles r WHERE r.id=? AND r.role_key<>'founder' AND r.status='active'
-      AND r.role_key ${exactPa ? "=" : "<>"} 'pa-staff'
+      AND ((r.role_key='pa-staff' AND ${pa?1:0}=1) OR (r.role_key<>'pa-staff' AND ${staff?1:0}=1))
       AND (SELECT COUNT(*) FROM access_role_permissions rp WHERE rp.role_id=r.id)=json_array_length(?)
       AND NOT EXISTS (SELECT 1 FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id
         WHERE rp.role_id=r.id AND p.permission_key NOT IN (SELECT value FROM json_each(?)))
