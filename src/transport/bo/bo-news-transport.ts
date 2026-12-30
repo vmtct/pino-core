@@ -2,7 +2,7 @@ import type { AccessService } from "../../modules/access-control/application/acc
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
-import { isCanonicalId, parseCanonicalId } from "../../platform/ids/canonical-id";
+import { createCanonicalId, isCanonicalId, parseCanonicalId } from "../../platform/ids/canonical-id";
 import type { BoAccessRequest } from "./bo-transport";
 import {
   addBriefingResponse,
@@ -17,6 +17,8 @@ import {
 } from "../../domains/bo-news/service";
 
 const VALID_PRIORITIES = new Set<string>(["P0", "P1", "P2", "P3"]);
+const BRIEFING_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isValidBriefingId = (value: string): boolean => isCanonicalId(value) || BRIEFING_UUID_RE.test(value);
 
 function mapNewsError(err: unknown): never {
   if (err instanceof BoNewsError) {
@@ -107,7 +109,7 @@ export async function dispatchBoNews(
         bad("Thiếu reportDate, code hoặc blocks");
       }
       const saved = await upsertBriefing(env.DB, {
-        id: crypto.randomUUID(),
+        id: createCanonicalId(),
         centerId,
         reportDate: body.reportDate,
         code: body.code,
@@ -152,7 +154,7 @@ export async function dispatchBoNews(
     // GET /news/:id — full detail + responses grouped by block_id
     if (parts.length === 2 && method === "GET") {
       const briefingId = parts[1];
-      if (!briefingId || !isCanonicalId(briefingId)) bad("briefing id invalid");
+      if (!briefingId || !isValidBriefingId(briefingId)) bad("briefing id invalid");
       const allowedCenterIds = await listActiveCenters();
       const detail = await getBriefing(env.DB, { id: briefingId, allowedCenterIds });
       return ok(detail);
@@ -162,7 +164,7 @@ export async function dispatchBoNews(
     if (parts.length === 5 && parts[2] === "blocks" && parts[4] === "responses" && method === "POST") {
       const briefingId = parts[1];
       const rawBlockId = parts[3];
-      if (!briefingId || !isCanonicalId(briefingId) || !rawBlockId) bad("briefing id invalid");
+      if (!briefingId || !isValidBriefingId(briefingId) || !rawBlockId) bad("briefing id invalid");
       if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) bad();
       const body = req.body as Record<string, unknown>;
       if (typeof body.body !== "string") bad("Thiếu nội dung giải trình");
@@ -173,7 +175,7 @@ export async function dispatchBoNews(
         parseCanonicalId<"center">(detail.centerId)
       );
       const saved = await addBriefingResponse(env.DB, {
-        responseId: crypto.randomUUID(),
+        responseId: createCanonicalId(),
         briefingId,
         blockId: decodeURIComponent(rawBlockId),
         allowedCenterIds,
