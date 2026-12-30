@@ -14,7 +14,7 @@ const scope={centerId:A,shiftTemplateId:shift,workDate:day};
 const factList=[["ALL_DUE_CLASSES_OPEN","OPEN"],["ALL_ASSIGNED_STAFF_CHECKED_IN","OPEN"],["ALL_CLASSES_CLOSED","CLOSE"],["ALL_LEARNERS_CHECKED_OUT","CLOSE"],["OTHER_STAFF_CHECKED_OUT","CLOSE"]];
 const items=[...factList.map(([factKey,phase])=>({id:factKey,label:factKey,phase,kind:"FACT",factKey})),{id:"UNIFORM",label:"Uniform",phase:"OPEN",kind:"ATTESTATION"}];
 const checks=phase=>items.filter(i=>i.phase===phase).map(i=>({itemId:i.id,label:i.label,kind:i.kind,status:"SATISFIED",...(i.kind==="FACT"?{total:1,satisfied:1}:{})}));
-const migration=readFileSync(new URL("../migrations/0257_workforce_station_shift_lifecycle.sql",import.meta.url),"utf8");
+const migration=readFileSync(new URL("../migrations/0258_workforce_station_shift_lifecycle.sql",import.meta.url),"utf8");
 function fixture(){
   const db=new DatabaseSync(":memory:");db.exec(`
     PRAGMA foreign_keys=ON;
