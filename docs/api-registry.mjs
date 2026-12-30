@@ -126,6 +126,20 @@ comp(prefix+'publish',['revisionId!','expectedVersion!','eggAssetKey!','presenta
 comp(prefix+'grants',[...owner,'speciesId!','sourceKey!','kind!'],'Grant ID, kind and replay flag',scoped,'POST');
 comp(prefix+'owned',owner,'Grants, ownership and attendance progress',scoped,'POST');
 comp(prefix+'hatch',[...owner,'grantId!'],'Stable instance ID and replay flag',scoped+'; open visit and delivered PRESENT sessions for new hatch','POST');
+// PAP-3166. TOS Care & Progression backend (Staging, Center-scoped, non-support writes).
+const compCare=bind('tos','companion-v2-care','36a36736af8b3857aa9719b2e5789344699cec32','TOS Staff + active Center membership + pinoria.companion.feed (writes, non-support) or pinoria.activity.view (state read)');
+compCare(prefix+'state',[...owner],'Owned V2 companion progression states','TOS + pinoria.activity.view at Center','GET');
+for(const [op,fields,out] of [
+  ['feed',[...owner,'grantId!','cropKey!','expectedVersion!','itemId (optional Sky Garden inventory consume)','Idempotency-Key!'],'XP gained, favorite/mutation flags, next level and version'],
+  ['bond',[...owner,'grantId!','points!','type (care|quest|session|garden)!','expectedVersion!','Idempotency-Key!'],'Bond, tier (B1-B5) and source cap'],
+  ['evolve',[...owner,'grantId!','targetForm!','expectedVersion!','Idempotency-Key!'],'Irreversible next form and unlocked forms'],
+  ['display',[...owner,'grantId!','form!','expectedVersion!','Idempotency-Key!'],'Active display form'],
+  ['nickname',[...owner,'grantId!','nickname!','expectedVersion!','Idempotency-Key!'],'Saved nickname (max 36)'],
+  ['assign',[...owner,'grantId!','slot (idle|garden|avatar)!','expectedVersion!','Idempotency-Key!'],'Assigned slot (garden max 4, avatar max 1)'],
+  ['release',[...owner,'grantId!','expectedVersion!','Idempotency-Key!'],'Released timestamp and plsCredited (1-3* only)'],
+]){
+  compCare(prefix+op,fields,out,undefined,'POST');
+}
 const args=process.argv.slice(2);
 const query=args.filter(x=>x!=='--check').join(' ').toLowerCase();
 const matches=x=>JSON.stringify(x).toLowerCase().includes(query);

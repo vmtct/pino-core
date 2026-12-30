@@ -2280,3 +2280,17 @@ test("PAP-3165 admits only exact 0256 BO news briefings migration after exact 02
   assert.throws(() => run({...sources, "0257_extra.sql": "CREATE TABLE extra(id);"}, applied), /PAP-3165/);
   assert.throws(() => run(sources, []), /PAP-2947/);
 });
+
+test("PAP-3166 admits only exact 0257 Companion V2 Care migration after exact 0256", () => {
+  const names = ["0256_bo_news_briefings.sql", "0257_companion_v2_care.sql"];
+  const sources = Object.fromEntries(names.map(file =>
+    [file, readFileSync(new URL("../migrations/" + file, import.meta.url), "utf8")]));
+  const applied = names.slice(0, 1);
+  assert.deepEqual(run(sources, applied).pending, [names[1]]);
+  assert.equal(run(sources, names, "after").result, "PASS");
+  for (const file of names) {
+    assert.throws(() => run({...sources, [file]: sources[file] + "-- drift"}, applied), /PAP-3166/);
+  }
+  assert.throws(() => run({...sources, "0258_extra.sql": "CREATE TABLE extra(id);"}, applied), /PAP-3166/);
+  assert.throws(() => run(sources, []), /PAP-3165/);
+});
