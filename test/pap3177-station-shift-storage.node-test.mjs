@@ -1,0 +1,168 @@
+import {test} from "node:test";
+import {classStationFact,staffStationFact} from "../src/modules/workforce/domain/station-shift-operational-facts.ts";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {learnerCheckoutFact,resolveStationVisitAttribution} from "../src/modules/workforce/domain/station-shift-learner.ts";
+import {StationShiftStateReader} from "../src/modules/workforce/application/station-shift-state-reader.ts";
+import {StationShiftOperationalProjection} from "../src/modules/workforce/application/station-shift-operational-projection.ts";
+import {StationShiftLearnerProjection} from "../src/modules/workforce/application/station-shift-learner-projection.ts";
+const uid=n=>"00000000-0000-7000-8000-"+String(n).padStart(12,"0");
+const shift=uid(1),nextShift=uid(2),A=uid(3),B=uid(4),user=uid(5),staff=uid(6),assignment=uid(7),session=uid(8),leader=uid(9);
+const day="2026-12-30", openAt="2026-12-30T10:30:00.000Z", closeAt="2026-12-30T14:00:00.000Z";
+const scope={centerId:A,shiftTemplateId:shift,workDate:day};
+const factList=[["ALL_DUE_CLASSES_OPEN","OPEN"],["ALL_ASSIGNED_STAFF_CHECKED_IN","OPEN"],["ALL_CLASSES_CLOSED","CLOSE"],["ALL_LEARNERS_CHECKED_OUT","CLOSE"],["OTHER_STAFF_CHECKED_OUT","CLOSE"]];
+const items=[...factList.map(([factKey,phase])=>({id:factKey,label:factKey,phase,kind:"FACT",factKey})),{id:"UNIFORM",label:"Uniform",phase:"OPEN",kind:"ATTESTATION"}];
+const checks=phase=>items.filter(i=>i.phase===phase).map(i=>({itemId:i.id,label:i.label,kind:i.kind,status:"SATISFIED",...(i.kind==="FACT"?{total:1,satisfied:1}:{})}));
+const migration=readFileSync(new URL("../migrations/0257_workforce_station_shift_lifecycle.sql",import.meta.url),"utf8");
+function fixture(){
+  const db=new DatabaseSync(":memory:");db.exec(`
+    PRAGMA foreign_keys=ON;
+    CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT,time_zone TEXT);
+    CREATE TABLE access_users(id TEXT PRIMARY KEY,staff_member_id TEXT,status TEXT);
+    CREATE TABLE workforce_staff_members(id TEXT PRIMARY KEY,status TEXT,display_label TEXT DEFAULT "Staff");
+    CREATE TABLE workforce_shift_templates(id TEXT PRIMARY KEY,scope_type TEXT,center_id TEXT,start_local_time TEXT,end_local_time TEXT,status TEXT);
+    CREATE TABLE workforce_shift_assignments(id TEXT PRIMARY KEY,staff_member_id TEXT,center_id TEXT,work_date TEXT,shift_template_id TEXT,status TEXT);
+    CREATE TABLE workforce_shift_leader_responsibilities(id TEXT PRIMARY KEY,shift_assignment_id TEXT,center_id TEXT,shift_template_id TEXT,work_date TEXT,status TEXT);
+    CREATE TABLE workforce_timekeeping_sessions(id TEXT PRIMARY KEY,staff_member_id TEXT,assignment_id TEXT,center_id TEXT,work_date TEXT,status TEXT,check_in_at TEXT);
+    CREATE TABLE audit_events(id TEXT PRIMARY KEY,actor_type TEXT,actor_id TEXT,subject_type TEXT,subject_id TEXT,occurred_at TEXT,outcome TEXT,action TEXT);
+    CREATE TABLE student_visits(id TEXT PRIMARY KEY,student_profile_id TEXT,center_id TEXT,checked_in_at TEXT,checked_out_at TEXT,source_registration_id TEXT,version INTEGER);
+    CREATE TABLE registrations(id TEXT PRIMARY KEY,resolved_student_profile_id TEXT,status TEXT,session_id TEXT);
+    CREATE TABLE sessions(id TEXT PRIMARY KEY,center_id TEXT,local_date TEXT,scheduled_starts_local TEXT,scheduled_ends_local TEXT,status TEXT,running_class_id TEXT);
+    CREATE TABLE subscriptions(id TEXT PRIMARY KEY,student_profile_id TEXT,center_id TEXT,lifecycle TEXT,service_starts_on TEXT,path_program_id TEXT);
+    CREATE TABLE enrollments(id TEXT PRIMARY KEY,subscription_id TEXT,running_class_id TEXT,effective_from_local_date TEXT,effective_until_exclusive_local_date TEXT);
+    CREATE TABLE running_classes(id TEXT PRIMARY KEY,center_id TEXT,path_program_id TEXT,status TEXT DEFAULT "ACTIVE");
+    CREATE TABLE delivery_class_opening_receipts(receipt_id TEXT PRIMARY KEY,center_id TEXT,running_class_id TEXT,local_date TEXT,opened_at TEXT,opened_by_staff_id TEXT);
+    CREATE TABLE delivery_class_closing_events(opening_receipt_id TEXT,center_id TEXT,kind TEXT,version INTEGER,occurred_at TEXT,actor_staff_id TEXT);
+    CREATE TABLE workforce_running_class_responsibilities(id TEXT PRIMARY KEY,running_class_id TEXT,status TEXT,shift_assignment_id TEXT);
+  `);
+  const run=(sql,...v)=>db.prepare(sql).run(...v);
+  for(const c of [A,B])run("INSERT INTO centers VALUES(?,'active','Asia/Ho_Chi_Minh')",c);
+  run("INSERT INTO workforce_staff_members(id,status) VALUES(?,'active')",staff);
+  run("INSERT INTO access_users VALUES(?,?,'active')",user,staff);
+  run("INSERT INTO workforce_shift_templates VALUES(?,'GLOBAL',NULL,'17:30','21:00','ACTIVE')",shift);
+  run("INSERT INTO workforce_shift_templates VALUES(?,'GLOBAL',NULL,'19:30','22:30','ACTIVE')",nextShift);
+  run("INSERT INTO workforce_shift_assignments VALUES(?,?,?,?,?,'ACTIVE')",assignment,staff,A,day,shift);
+  run("INSERT INTO workforce_shift_leader_responsibilities VALUES(?,?,?,?,?,'ACTIVE')",leader,assignment,A,shift,day);
+  run("INSERT INTO workforce_timekeeping_sessions VALUES(?,?,?,?,?,'OPEN',?)",session,staff,assignment,A,day,openAt);
+  db.exec(migration);
+  const adapter={prepare(sql){return{bind(...args){return{async first(){return db.prepare(sql).get(...args)??null;},async all(){return{success:true,results:db.prepare(sql).all(...args)};}};}};},async batch(statements){return Promise.all(statements.map(s=>s.all()));}};
+  const publish=(version=1,value=items,template=shift,at=openAt)=>run("INSERT INTO workforce_station_shift_checklist_revisions VALUES(?,?,?,?,?)",template,version,JSON.stringify(value),user,at);
+  const transition=(phase,patch={})=>{
+    const v=phase==="OPEN"?1:2,at=phase==="OPEN"?openAt:closeAt,id=uid(100+v),audit=uid(200+v);
+    const data={id,center:A,template:shift,workDate:day,v,phase,config:1,user,staff,session,leader,at,checks:checks(phase),audit,key:String(v).repeat(64),fingerprint:"a".repeat(64),...patch};
+    db.exec("BEGIN");try{
+      if(!patch.noAudit)run("INSERT INTO audit_events VALUES(?,'user',?,'station_shift_transition',?,?,'succeeded',?)",data.audit,data.user,data.id,data.at,phase==="OPEN"?"WORKFORCE_STATION_SHIFT_OPENED":"WORKFORCE_STATION_SHIFT_CLOSED");
+      run("INSERT INTO workforce_station_shift_transitions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",data.id,data.center,data.template,data.workDate,data.v,data.phase,data.config,data.user,data.staff,data.session,data.leader,data.at,JSON.stringify(data.checks),data.audit,data.key,data.fingerprint);
+      db.exec("COMMIT");
+    }catch(e){db.exec("ROLLBACK");throw e;}
+  };
+  return{db,run,adapter,publish,transition};
+}
+test("append-only state persists canonical scope and frozen config through close",async()=>{
+ const f=fixture(),reader=new StationShiftStateReader(f.adapter);
+ assert.equal((await reader.read(scope)).status,"PENDING_OPEN");
+ f.publish();f.transition("OPEN");const current=await reader.read(scope);assert.equal(current.status,"OPEN");assert.equal(current.config.id,shift);
+ f.publish(2,[...items,{id:"extra",label:"Extra",phase:"CLOSE",kind:"ATTESTATION"}],shift,"2026-12-30T12:00:00.000Z");
+ f.transition("CLOSE");const closed=await reader.read(scope);assert.equal(closed.status,"CLOSED");assert.equal(closed.config.version,1);
+ assert.equal((await reader.read({...scope,centerId:B})).status,"PENDING_OPEN");
+ assert.equal((await reader.read({...scope,shiftTemplateId:nextShift})).status,"PENDING_OPEN");
+});
+test("config rejects stale revision and missing mandatory fact",()=>{const f=fixture();assert.throws(()=>f.publish(2),/STATION_CONFIG_STALE/);assert.throws(()=>f.publish(1,items.slice(1)),/CHECK|STATION_CONFIG_ITEMS_INVALID/);f.publish();assert.throws(()=>f.publish(1),/STATION_CONFIG_STALE/);});
+test("config and transition receipts are immutable",()=>{const f=fixture();f.publish();f.transition("OPEN");assert.throws(()=>f.run("UPDATE workforce_station_shift_checklist_revisions SET version=2"),/STATION_CONFIG_IMMUTABLE/);assert.throws(()=>f.run("DELETE FROM workforce_station_shift_transitions"),/STATION_TRANSITION_IMMUTABLE/);});
+test("close cannot precede open",()=>{const f=fixture();f.publish();assert.throws(()=>f.transition("CLOSE"),/STATION_STATE_STALE/);assert.equal(f.db.prepare("SELECT COUNT(*) n FROM audit_events").get().n,0);});
+test("cross-center actor denied and audit rollback",()=>{const f=fixture();f.publish();assert.throws(()=>f.transition("OPEN",{center:B}),/STATION_LEADER_CONTEXT_REQUIRED/);assert.equal(f.db.prepare("SELECT COUNT(*) n FROM audit_events").get().n,0);});
+test("wrong shift actor denied",()=>{const f=fixture();f.publish(1,items,nextShift);assert.throws(()=>f.transition("OPEN",{template:nextShift}),/STATION_LEADER_CONTEXT_REQUIRED/);});
+test("closed personal session denied",()=>{const f=fixture();f.publish();f.run("UPDATE workforce_timekeeping_sessions SET status='CLOSED'");assert.throws(()=>f.transition("OPEN"),/STATION_LEADER_CONTEXT_REQUIRED/);});
+test("stale open version and no audit both denied",()=>{const f=fixture();f.publish();f.publish(2);assert.throws(()=>f.transition("OPEN"),/STATION_CONFIG_STALE/);assert.throws(()=>f.transition("OPEN",{config:2,noAudit:true}),/STATION_AUDIT_REQUIRED/);});
+test("partial fact and missing checklist item fail schema guards",()=>{const f=fixture();f.publish();assert.throws(()=>f.transition("OPEN",{checks:checks("OPEN").slice(1)}),/STATION_CHECKS_INVALID/);const wrong=checks("OPEN");wrong[0].satisfied=0;assert.throws(()=>f.transition("OPEN",{checks:wrong}),/STATION_CHECKS_INVALID/);});
+test("second open and same key cannot produce a second receipt",()=>{const f=fixture();f.publish();f.transition("OPEN");assert.throws(()=>f.transition("OPEN",{id:uid(333),audit:uid(444)}),/STATION_STATE_STALE|UNIQUE/);assert.equal(f.db.prepare("SELECT COUNT(*) n FROM workforce_station_shift_transitions").get().n,1);});
+const v=(attribution,checkedOutAt=null,id="visit")=>({id,centerId:A,checkedInAt:openAt,checkedOutAt,attribution});
+const exact=(s=scope)=>({status:"EXACT",scope:s,source:"REGISTRATION"});
+const observation=visits=>({scope,observedAt:closeAt,complete:true,visits});
+const fact=visits=>learnerCheckoutFact(scope,closeAt,observation(visits));
+test("next shift open learner is not a blocker even in overlap",()=>assert.deepEqual(fact([v(exact({...scope,shiftTemplateId:nextShift}))]),{key:"ALL_LEARNERS_CHECKED_OUT",status:"AVAILABLE",total:0,satisfied:0}));
+test("current shift open learner is pending; actual checkout satisfies",()=>{assert.equal(fact([v(exact())]).satisfied,0);assert.equal(fact([v(exact(),closeAt)]).satisfied,1);});
+test("unattributed open learner is fail closed, checked-out unknown is not a blocker",()=>{assert.equal(fact([v({status:"UNRESOLVED"})]).status,"AMBIGUOUS");assert.equal(fact([v({status:"AMBIGUOUS"},closeAt)]).status,"AVAILABLE");});
+test("incomplete source is not a proven empty set",()=>assert.equal(learnerCheckoutFact(scope,closeAt,{...observation([]),complete:false}).status,"UNAVAILABLE"));
+test("false cross-center attribution rejected",()=>assert.equal(fact([v(exact({...scope,centerId:B}))]).status,"UNAVAILABLE"));
+const c=(s=scope,source="RECURRING_PLACEMENT")=>({scope:s,source,classId:uid(40),startsLocal:"17:30",endsLocal:"21:00"});
+const resolve=candidates=>resolveStationVisitAttribution({centerId:A,arrivalDate:day,arrivalLocalTime:"20:00",candidates});
+test("two class candidates in same canonical shift resolve",()=>assert.equal(resolve([c(),{...c(),classId:uid(41)}]).status,"EXACT"));
+test("overlap of two positive shift candidates stays ambiguous",()=>assert.equal(resolve([c(),c({...scope,shiftTemplateId:nextShift})]).status,"AMBIGUOUS"));
+test("one unassigned positive source cannot be discarded",()=>assert.equal(resolve([c(),null]).status,"UNRESOLVED"));
+test("recurring placement outside assigned shift does not guess",()=>assert.equal(resolve([{...c(),startsLocal:"20:30"}]).status,"UNRESOLVED"));
+
+function createRegistered(f,center,template,n,checkout=null){
+ const a=uid(n),cl=uid(n+1),reg=uid(n+2),ses=uid(n+3),student=uid(n+4),vis=uid(n+5);
+ const start=template===shift?"18:00":"20:00",end=template===shift?"19:00":"21:30";
+ f.run("INSERT INTO workforce_shift_assignments VALUES(?,?,?,?,?,'ACTIVE')",a,staff,center,day,template);
+ f.run("INSERT INTO workforce_running_class_responsibilities VALUES(?,?,'ACTIVE',?)",uid(n+6),cl,a);
+ f.run("INSERT INTO sessions VALUES(?,?,?,?,?,'SCHEDULED',?)",ses,center,day,day+"T"+start,day+"T"+end,cl);
+ f.run("INSERT INTO registrations VALUES(?,?,'CONFIRMED',?)",reg,student,ses);
+ f.run("INSERT INTO student_visits VALUES(?,?,?,?,?,?,1)",vis,student,center,"2026-12-30T12:45:00.000Z",checkout,reg);
+ return {cl,student,vis,a};
+}
+test("real SQLite source: two equivalent Centers, overlapped shifts, no cross-center leakage",async()=>{
+ const f=fixture();
+ for(const [center,base] of [[A,1000],[B,2000]]){
+  createRegistered(f,center,shift,base,closeAt);
+  createRegistered(f,center,nextShift,base+20);
+ }
+ const p=new StationShiftLearnerProjection(f.adapter);
+ for(const centerId of [A,B]){
+  const out=await p.fact({...scope,centerId},closeAt);
+  assert.deepEqual(out,{key:"ALL_LEARNERS_CHECKED_OUT",status:"AVAILABLE",total:1,satisfied:1});
+ }
+});
+test("actual open visit without positive ownership cannot be treated as next shift",async()=>{
+ const f=fixture();createRegistered(f,A,nextShift,3000);
+ f.run("INSERT INTO student_visits VALUES(?,?,?,?,NULL,NULL,1)",uid(4000),uid(4001),A,openAt);
+ const p=new StationShiftLearnerProjection(f.adapter);assert.equal((await p.fact(scope,closeAt)).status,"AMBIGUOUS");
+});
+test("recurring placement uses Delivery occurrence and canonical assigned shift, no registration",async()=>{
+ const f=fixture();const cl=uid(5001),student=uid(5002),path=uid(5003),sub=uid(5004);
+ f.run("INSERT INTO running_classes(id,center_id,path_program_id) VALUES(?,?,?)",cl,A,path);
+ f.run("INSERT INTO workforce_running_class_responsibilities VALUES(?,?,'ACTIVE',?)",uid(5005),cl,assignment);
+ f.run("INSERT INTO subscriptions VALUES(?,?,?,'ACTIVE',?,?)",sub,student,A,day,path);
+ f.run("INSERT INTO enrollments VALUES(?,?,?,?,NULL)",uid(5006),sub,cl,day);
+ f.run("INSERT INTO student_visits VALUES(?,?,?,?,NULL,NULL,1)",uid(5007),student,A,"2026-12-30T12:45:00.000Z");
+ const p=new StationShiftLearnerProjection(f.adapter,undefined,{async resolve(){return{centerId:A,status:"PROJECTED",localInterval:{startsAt:day+"T18:00",endsAt:day+"T19:00"}};}});
+ assert.deepEqual(await p.fact(scope,closeAt),{key:"ALL_LEARNERS_CHECKED_OUT",status:"AVAILABLE",total:1,satisfied:0});
+});
+const windows=[{id:shift,startsLocal:"17:30",endsLocal:"21:00"},{id:nextShift,startsLocal:"19:30",endsLocal:"22:30"}];
+const klass=(patch={})=>({classId:uid(6000),startsLocal:"19:45",endsLocal:"20:45",startsAt:"2026-12-30T12:45:00.000Z",ownerShiftIds:[shift],opened:true,closed:false,...patch});
+const classFact=(classes,phase="CLOSE",now=closeAt)=>classStationFact({shiftId:shift,phase,now,windows,classes,complete:true});
+test("a due class in current shift must be opened",()=>assert.deepEqual(classFact([klass({opened:false})],"OPEN"),{key:"ALL_DUE_CLASSES_OPEN",status:"AVAILABLE",total:1,satisfied:0}));
+test("future classes do not block opening",()=>assert.equal(classFact([klass({opened:false})],"OPEN",openAt).total,0));
+test("unassigned overlapping class cannot be silently dropped",()=>assert.equal(classFact([klass({ownerShiftIds:[]})]).status,"AMBIGUOUS"));
+test("overlap resolved by actual other-shift responsibility",()=>assert.equal(classFact([klass({ownerShiftIds:[nextShift]})]).total,0));
+test("unassigned class in unambiguous shift is still required",()=>assert.equal(classFact([klass({startsLocal:"18:00",endsLocal:"19:00",ownerShiftIds:[]})]).total,1));
+test("a class spanning shifts without canonical owner is ambiguous",()=>assert.equal(classFact([klass({startsLocal:"18:00",endsLocal:"22:00",ownerShiftIds:[]})]).status,"AMBIGUOUS"));
+test("close cannot treat an unclosed class as success",()=>assert.equal(classFact([klass()]).satisfied,0));
+test("class close receipt satisfies current shift",()=>assert.equal(classFact([klass({closed:true})]).satisfied,1));
+const person=(staffId,patch={})=>({staffId,activeAssignment:true,openSession:true,closedSession:false,...patch});
+const staffFact=(staff,phase="CLOSE",unscopedOpen=false)=>staffStationFact({phase,leaderStaffId:"lead",staff,unscopedOpen,complete:true});
+test("opening counts assigned staff only and actual open sessions",()=>assert.deepEqual(staffFact([person("a"),person("b",{openSession:false})],"OPEN"),{key:"ALL_ASSIGNED_STAFF_CHECKED_IN",status:"AVAILABLE",total:2,satisfied:1}));
+test("closing excludes leader, requires assigned staff checkout",()=>assert.deepEqual(staffFact([person("lead"),person("a",{openSession:false,closedSession:true}),person("b")]),{key:"OTHER_STAFF_CHECKED_OUT",status:"AVAILABLE",total:2,satisfied:1}));
+test("cancelled assignment with dangling open session stays blocker",()=>assert.equal(staffFact([person("a",{activeAssignment:false})]).total,1));
+test("actual open unscheduled staff cannot be assigned to another shift by guessing",()=>assert.equal(staffFact([], "CLOSE",true).status,"AMBIGUOUS"));
+test("operational projection reads actual class and staff receipts; no fake success",async()=>{
+ const f=fixture(),cl=uid(7001),path=uid(7002),receipt=uid(7003),staff2=uid(7004),assignment2=uid(7005),session2=uid(7006);
+ f.run("INSERT INTO running_classes(id,center_id,path_program_id) VALUES(?,?,?)",cl,A,path);
+ f.run("INSERT INTO workforce_running_class_responsibilities VALUES(?,?,'ACTIVE',?)",uid(7007),cl,assignment);
+ f.run("INSERT INTO workforce_staff_members(id,status) VALUES(?,'active')",staff2);
+ f.run("INSERT INTO workforce_shift_assignments VALUES(?,?,?,?,?,'ACTIVE')",assignment2,staff2,A,day,shift);
+ f.run("INSERT INTO workforce_timekeeping_sessions VALUES(?,?,?,?,?,'OPEN',?)",session2,staff2,assignment2,A,day,openAt);
+ const projection=new StationShiftOperationalProjection(f.adapter,{async resolve(){return{centerId:A,status:"PROJECTED",localInterval:{startsAt:day+"T18:00",endsAt:day+"T19:00"},utcInterval:{startsAt:"2026-12-30T11:00:00.000Z",endsAt:"2026-12-30T12:00:00.000Z"}};}});
+ const at="2026-12-30T11:30:00.000Z",open=await projection.observe(scope,"OPEN",staff,at);
+ assert.deepEqual(open,[{key:"ALL_DUE_CLASSES_OPEN",status:"AVAILABLE",total:1,satisfied:0},{key:"ALL_ASSIGNED_STAFF_CHECKED_IN",status:"AVAILABLE",total:2,satisfied:2}]);
+ f.run("INSERT INTO delivery_class_opening_receipts VALUES(?,?,?,?,?,?)",receipt,A,cl,day,at,staff);
+ const afterOpen=await projection.observe(scope,"OPEN",staff,at);assert.equal(afterOpen[0].satisfied,1);
+ const beforeClose=await projection.observe(scope,"CLOSE",staff,closeAt);
+ assert.equal(beforeClose[0].satisfied,0);assert.equal(beforeClose[1].total,1);assert.equal(beforeClose[1].satisfied,0);
+ f.run("INSERT INTO delivery_class_closing_events VALUES(?,?,'CLOSED',1,?,?)",receipt,A,closeAt,staff);
+ f.run("UPDATE workforce_timekeeping_sessions SET status='CLOSED' WHERE id=?",session2);
+ const afterClose=await projection.observe(scope,"CLOSE",staff,closeAt);
+ assert.deepEqual(afterClose,[{key:"ALL_CLASSES_CLOSED",status:"AVAILABLE",total:1,satisfied:1},{key:"OTHER_STAFF_CHECKED_OUT",status:"AVAILABLE",total:1,satisfied:1},{key:"ALL_LEARNERS_CHECKED_OUT",status:"AVAILABLE",total:0,satisfied:0}]);
+});

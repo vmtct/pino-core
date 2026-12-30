@@ -31,6 +31,7 @@ export class StationShiftRuleError extends Error {
   constructor(code:string,checks:readonly StationCheck[]=[]){super(code);this.name="StationShiftRuleError";this.code=code;this.checks=checks;}
 }
 function requireRule(condition:unknown,code:string):asserts condition{if(!condition)throw new StationShiftRuleError(code);}
+const isArray=(value:unknown):boolean=>Array.isArray(value);
 const positiveVersion=(v:number)=>Number.isSafeInteger(v)&&v>0;
 const nonBlank=(s:string)=>typeof s==="string"&&s.trim().length>0;
 const instant=(s:string)=>typeof s==="string"&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString()===s;
@@ -42,7 +43,7 @@ const sameScope=(a:StationShiftScope,b:StationShiftScope)=>a.centerId===b.center
  */
 export function validateStationChecklist(config:StationChecklistConfig,shiftTemplateId:string):void{
   requireRule(nonBlank(config.id)&&positiveVersion(config.version)&&config.shiftTemplateId===shiftTemplateId,"CONFIG_INVALID");
-  requireRule(Array.isArray(config.items)&&config.items.length<=100,"CONFIG_INVALID");
+  requireRule(isArray(config.items)&&config.items.length<=100,"CONFIG_INVALID");
   const ids=new Set<string>(), facts=new Set<StationFactKey>();
   for(const item of config.items){
     requireRule(nonBlank(item.id)&&nonBlank(item.label)&&item.label.length<=200&&!ids.has(item.id),"CONFIG_ITEM_INVALID");
@@ -116,7 +117,7 @@ export function planStationTransition(input:{
   const next:StationShiftState=current.status==="PENDING_OPEN"
     ? {scope,version:1,status:"OPEN",config:snapshot,openedAt:now}
     : {scope,version:2,status:"CLOSED",config:snapshot,openedAt:current.openedAt,closedAt:now};
-  const receipt:StationTransitionReceipt={phase,scope:{...scope},stateVersion:next.version as 1|2,configId:snapshot.id,configVersion:snapshot.version,
+  const receipt:StationTransitionReceipt={phase,scope:{...scope},stateVersion:next.version,configId:snapshot.id,configVersion:snapshot.version,
     actor:{...actor,scope:{...actor.scope}},occurredAt:now,checks};
   return {next,receipt};
 }

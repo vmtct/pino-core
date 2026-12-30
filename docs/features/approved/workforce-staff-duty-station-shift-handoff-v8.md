@@ -82,3 +82,45 @@ atomic audit/replay, ACL and API registry contracts. In particular, learner
 visit attribution must be proven and ambiguous overlap denied; do not guess.
 S3: HO native configuration review and TOS integration; synthetic QA E2E.
 No migration or release in S1; no claim of operational runtime readiness.
+## Canonical shift ownership and S2 source contracts
+
+The Founder confirmation of 2026-12-30 uses the existing HO ShiftTemplate,
+not a new shift definition. Each station shift is keyed by Center,
+ShiftTemplate and Center-local WorkDate. Overlapping shifts do not share
+learner checkout requirements: a learner proven to belong to a different
+shift does not hold this shift open. An unresolved currently OPEN visit is
+an ambiguity, not proof of checkout or proof of the other shift.
+
+Positive learner evidence uses the visit's confirmed registration and actual
+session/RunningClass in preference to scheduled enrollment. Otherwise,
+the active learner's effective recurring placement is resolved via canonical
+Delivery occurrence, then the Workforce class responsibility and exact
+ShiftTemplate coverage. Multiple classes in one shift may resolve one visit.
+Competing shifts, absent ownership and incomplete reads fail closed; the
+clock alone never picks a shift. A regular placement outside the attributed
+shift's window is not enough evidence. Unknown visits already checked out
+do not block the shift. The read projection is bounded and does not silently
+truncate live learners. Prior-date open visits are considered.
+
+Source observations read actual Delivery opening/closing receipts, effective
+running-class occurrences, Workforce shift assignments and timekeeping
+sessions. An overlapping unassigned class is ambiguous; a class with a
+unique covering shift remains required even if no staff responsibility was
+assigned. Closing excludes the current active leader only; unscheduled
+open staff sessions require resolution rather than a guessed shift.
+
+Config versions are append-only under the canonical ShiftTemplate identity;
+a station OPEN fixes its configuration revision for both phases. State is
+derived from the immutable OPEN/CLOSE transition receipts; never infer state
+from personal timekeeping. A transition must identify the exact session,
+responsibility, actor and audit event, use expected state/config revisions,
+and record the request fingerprint for replay. Source fact completeness and
+freshness must also be rechecked in the same guarded transaction.
+
+Read-side and schema qualification are distinct from live command admission.
+The preliminary source projection is not an immutable visit-to-shift binding:
+a changed roster/registration can require reconciliation. The command lane
+must resolve/persist attribution evidence where necessary and guard source
+changes atomically before exposing any write endpoint. No backfill of
+uncertain historical records, no production/real learner mutation and no
+new UI without the applicable gates.
