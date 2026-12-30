@@ -10,7 +10,7 @@ const CONNECTOR_SNAP_PX = 120;
 const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,95}$/;
 type Point = { x: number; y: number };
 type Lane = { id: string; x1: number; x2: number; y: number; midLayer: "front" | "behind" };
-type Connector = { id: string; from: Point; to: Point };
+type Connector = { id: string; from: Point; to: Point; midLayer?: "front" | "behind"; junctions?: Record<string, boolean> };
 type Area = {
   id: string;
   laneIds: string[];
@@ -75,6 +75,12 @@ export function validateHouseSpatialConfig(input: unknown): SpatialValidation {
   for (const [i, raw] of input.graph.rawConnectors.entries()) {
     const p = `graph.rawConnectors[${i}]`;
     if (!record(raw) || !id(raw.id) || !point(raw.from) || !point(raw.to)) { bad(p, "INVALID_CONNECTOR"); continue; }
+    if (raw.midLayer !== undefined && raw.midLayer !== "front" && raw.midLayer !== "behind") bad(p, "INVALID_CONNECTOR_LAYER");
+    if (raw.junctions !== undefined) {
+      if (!record(raw.junctions) || Object.entries(raw.junctions).some(([laneKey, flag]) => !id(laneKey) || typeof flag !== "boolean")) {
+        bad(p, "INVALID_CONNECTOR_JUNCTIONS");
+      }
+    }
     if (connectorIds.has(raw.id)) bad(p, "DUPLICATE_CONNECTOR_ID");
     connectorIds.add(raw.id);
     if (!inCanvas(raw.from) || !inCanvas(raw.to)) bad(p, "CONNECTOR_OUT_OF_BOUNDS");

@@ -65,4 +65,17 @@ describe("PAP-664 spatial publication guard", () => {
     const value = valid(); value.graph.horizontalLanes[0]!.x1 = Number.NaN;
     expect(errors(value)).toContain("INVALID_LANE");
   });
+  it("accepts optional connector midLayer and junctions from Pi3 mesh config", () => {
+    const value = valid();
+    Object.assign(value.graph.rawConnectors[0]!, { midLayer: "behind", junctions: { "lane-mid": true, "lane-other": false } });
+    expect(validateHouseSpatialConfig(value).valid).toBe(true);
+  });
+  it("rejects malformed connector midLayer and junctions", () => {
+    const badLayer = valid();
+    Object.assign(badLayer.graph.rawConnectors[0]!, { midLayer: "middle" });
+    expect(errors(badLayer)).toContain("INVALID_CONNECTOR_LAYER");
+    const badJunctions = valid();
+    Object.assign(badJunctions.graph.rawConnectors[0]!, { junctions: { "lane-a": "yes" } });
+    expect(errors(badJunctions)).toContain("INVALID_CONNECTOR_JUNCTIONS");
+  });
 });
