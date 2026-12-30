@@ -1,4 +1,5 @@
 import {scheduleGardenVisit} from "./garden-arrival";
+import {dispatchTosCompanionV2Care} from "./companion-v2-care";
 import {dispatchGardenPasswordRequest} from "./pinoria-garden-execution";
 import {dispatchMissionLessonRuntime} from "../mission-lesson-runtime";
 import {dispatchTosPlsWishRuntime} from "./pls-wish-runtime";
@@ -118,6 +119,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     }
     const plsWish=await dispatchTosPlsWishRuntime(env,operatorContext,access,principal,proof,request);
     if(plsWish)return{status:plsWish.status,body:plsWish.body,requestId:context.requestId};
+    const companionCare=await dispatchTosCompanionV2Care(env.DB,operatorContext,access,principal,request,Boolean(support));
+    if(companionCare)return companionCare;
     const pathDiary=await dispatchTosPathDiaryTransport(env,operatorContext,access,principal,request);
     if(pathDiary)return{status:pathDiary.status,body:pathDiary.body,requestId:context.requestId};
     if(support && request.path.includes("open-studio/walkin/"))
