@@ -34,7 +34,7 @@ void test("canonical Staff Center role permits only exact bounded session roster
 
 void test("PA eligibility pins identity, exact composition and Center compatibility",()=>{
   const keys=[...PA_REGISTRATION_PERMISSION_KEYS];
-  assert.equal(keys.length,53);
+  assert.equal(keys.length,68);
   assert.equal(eligibleRegistrationStaffRole(role(keys.reverse(),"active","pa-staff")),true);
   for(const v of [role(keys,"active","another-role"),role(keys,"archived","pa-staff"),role(keys.slice(1),"active","pa-staff"),role([...keys,"team.bo.access"],"active","pa-staff"),role([...keys.slice(1),keys[1]!],"active","pa-staff"),role(safe,"active","pa-staff")])
     assert.equal(eligibleRegistrationStaffRole(v),false);

@@ -26,6 +26,22 @@ export const PA_REGISTRATION_ROLE_KEY = "pa-staff";
 import { STATION_SHIFT_DEFAULTS } from "../modules/access-control/domain/station-shift-permissions";
 export const PA_REGISTRATION_PERMISSION_KEYS = [
   ...STATION_SHIFT_DEFAULTS["pa-staff"],
+  // PAP-3177: Founder-approved Staging PA baseline, including five Center BO permissions.
+  "delivery.class_closing.confirm_self",
+  "delivery.class_closing.view_self",
+  "delivery.class_opening.append_self",
+  "delivery.class_opening.confirm_self",
+  "delivery.class_opening.view_self",
+  "learning.mission.lesson.read",
+  "pinoria.garden.execute",
+  "pinoria.student_house.gift.resolve",
+  "pinoria.tv.ads.receipt",
+  "pinoria.tv.dressing.view",
+  "student.mission_assignment.manage",
+  "student.mission_assignment.view",
+  "student.profile.edit",
+  "student.visit.manage",
+  "student.visit.view",
   "billing.manage",
   "open_studio.manage",
   "open_studio.walkin_pass.consume",

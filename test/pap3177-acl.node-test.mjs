@@ -17,8 +17,8 @@ test("station checks only extend Manager and PA with Center TOS self permissions
 test("PA selection rejects old, partial and excessive grants",()=>{
  const ok=permissionKeys=>eligibleRegistrationStaffRole({roleKey:"pa-staff",status:"active",permissionKeys});
  const old=PA_REGISTRATION_PERMISSION_KEYS.filter(k=>!STATION_SHIFT_KEYS.includes(k));
- assert.equal(old.length,51);assert.equal(ok(old),false);
- for(const key of STATION_SHIFT_KEYS)assert.equal(ok([...old,key]),false);
+ assert.equal(old.length,66);assert.equal(ok(old),false);
+ for(const key of PA_REGISTRATION_PERMISSION_KEYS)assert.equal(ok(PA_REGISTRATION_PERMISSION_KEYS.filter(k=>k!==key)),false,key);
  const next=stationShiftRolePlan("pa-staff",old);
  assert.equal(ok(next),true);assert.equal(ok([...next,"team.bo.access"]),false);
 });
