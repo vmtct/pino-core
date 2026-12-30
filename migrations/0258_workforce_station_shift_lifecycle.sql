@@ -86,3 +86,33 @@ CREATE TRIGGER workforce_station_shift_transition_guard BEFORE INSERT ON workfor
 END;
 CREATE TRIGGER workforce_station_shift_transition_no_update BEFORE UPDATE ON workforce_station_shift_transitions BEGIN SELECT RAISE(ABORT,'STATION_TRANSITION_IMMUTABLE'); END;
 CREATE TRIGGER workforce_station_shift_transition_no_delete BEFORE DELETE ON workforce_station_shift_transitions BEGIN SELECT RAISE(ABORT,'STATION_TRANSITION_IMMUTABLE'); END;
+
+-- PAP-3177: explicit off-roster acceptance, never a checkout or a visit edit.
+CREATE TABLE workforce_station_visit_receipts (
+ visit_id TEXT PRIMARY KEY NOT NULL REFERENCES student_visits(id),
+ visit_version INTEGER NOT NULL CHECK(visit_version>=1),
+ center_id TEXT NOT NULL REFERENCES centers(id),
+ work_date TEXT NOT NULL,
+ shift_template_id TEXT NOT NULL REFERENCES workforce_shift_templates(id),
+ actor_user_id TEXT NOT NULL REFERENCES access_users(id),
+ session_id TEXT NOT NULL REFERENCES workforce_timekeeping_sessions(id),
+ reason TEXT NOT NULL CHECK(reason IN ('EXTRA_SESSION','MAKEUP_SESSION','TRIAL_SESSION')),
+ accepted_at TEXT NOT NULL,
+ audit_id TEXT NOT NULL UNIQUE REFERENCES audit_events(id)
+);
+CREATE INDEX station_visit_by_center ON workforce_station_visit_receipts(center_id,work_date);
+CREATE TRIGGER station_visit_immutable_update BEFORE UPDATE ON workforce_station_visit_receipts BEGIN
+ SELECT RAISE(ABORT,'STATION_RECEIPT_IMMUTABLE');
+END;
+CREATE TRIGGER station_visit_immutable_delete BEFORE DELETE ON workforce_station_visit_receipts BEGIN
+ SELECT RAISE(ABORT,'STATION_RECEIPT_IMMUTABLE');
+END;
+CREATE TRIGGER station_visit_validate BEFORE INSERT ON workforce_station_visit_receipts BEGIN
+ SELECT RAISE(ABORT,'STATION_VISIT_INVALID') WHERE NOT EXISTS(
+ SELECT 1 FROM student_visits v JOIN audit_events e ON e.id=NEW.audit_id
+ WHERE v.id=NEW.visit_id AND v.version=NEW.visit_version AND v.center_id=NEW.center_id
+ AND v.checked_out_at IS NULL AND v.source_registration_id IS NULL AND v.checked_in_at<=NEW.accepted_at
+ AND e.actor_type='user' AND e.actor_id=NEW.actor_user_id AND e.action='WORKFORCE_STATION_VISIT_ACCEPTED'
+ AND e.subject_id=NEW.visit_id AND e.outcome='succeeded' AND e.occurred_at=NEW.accepted_at)
+ OR (SELECT MAX(version) FROM workforce_station_shift_transitions WHERE center_id=NEW.center_id AND work_date=NEW.work_date AND shift_template_id=NEW.shift_template_id) IS NOT 1;
+END;

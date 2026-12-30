@@ -462,3 +462,43 @@ test("local workerd D1: 9 staff, 11 other-shift visits, blocked close and replay
  assert.equal((await store.review(requestContext,staff,scope)).status,"CLOSED");
  }finally{f.db.close();await mf.dispose()}
 });
+
+test("off-roster acceptance is scoped, audited, replayable and never checks out a learner",async()=>{
+ const f=fixture();f.publish();
+ try{
+ const store=new StationShiftCommandStore(f.adapter,()=>new Date(openAt));
+ const id=uid(7801),allow=async()=>{};
+ const accept=(version=1,reason="TRIAL_SESSION",acl=allow)=>store.acceptOffRoster(requestContext,stationActor,id,version,reason,acl);
+ f.run("INSERT INTO student_visits VALUES(?,?,?,?,NULL,NULL,1)",id,uid(7802),A,openAt);
+ await assert.rejects(accept(),/STATION_NOT_OPEN/);
+ await store.execute(requestContext,stationActor,openCommand);
+ await assert.rejects(accept(1,"TRIAL_SESSION",async()=>{throw Error("DENIED")}),/DENIED/);
+ await assert.rejects(accept(2),/VISIT_NOT_ELIGIBLE/);
+ await assert.rejects(accept(1,"OTHER"),/INVALID_COMMAND/);
+ const receipt=await accept();
+ assert.deepEqual(await accept(),receipt);
+ await assert.rejects(accept(1,"EXTRA_SESSION"),/VISIT_NOT_ELIGIBLE/);
+ assert.equal(f.db.prepare("SELECT count(*) n FROM audit_events WHERE action='WORKFORCE_STATION_VISIT_ACCEPTED'").get().n,1);
+ const projection=new StationShiftLearnerProjection(f.adapter);
+ assert.deepEqual(await projection.fact(scope,openAt),{key:"ALL_LEARNERS_CHECKED_OUT",status:"AVAILABLE",total:1,satisfied:0});
+ assert.throws(()=>f.run("DELETE FROM workforce_station_visit_receipts"),/IMMUTABLE/);
+ f.run("UPDATE student_visits SET version=2,checked_out_at=? WHERE id=?",closeAt,id);
+ assert.deepEqual(await projection.fact(scope,closeAt),{key:"ALL_LEARNERS_CHECKED_OUT",status:"AVAILABLE",total:1,satisfied:1});
+ f.run("UPDATE student_visits SET version=3,checked_out_at=NULL WHERE id=?",id);
+ assert.equal((await projection.fact(scope,openAt)).status,"AMBIGUOUS");
+ }finally{f.db.close()}
+});
+
+test("no acceptance outside the Center, arrival window, or for registered or closed visits",async()=>{
+ const f=fixture();f.publish();
+ try{
+ const store=new StationShiftCommandStore(f.adapter,()=>new Date(openAt));
+ await store.execute(requestContext,stationActor,openCommand);
+ for(const [index,center,at,out,reg] of [[1,B,openAt,null,null],[2,A,"2026-12-30T10:00:00.000Z",null,null],[3,A,openAt,null,uid(999)],[4,A,"2026-12-30T10:29:00.000Z",openAt,null]]){
+ const id=uid(8100+index);
+ f.run("INSERT INTO student_visits VALUES(?,?,?,?,?,?,1)",id,uid(8200+index),center,at,out,reg);
+ await assert.rejects(store.acceptOffRoster(requestContext,stationActor,id,1,"MAKEUP_SESSION",async()=>{}),index===2?/VISIT_OUTSIDE_SHIFT/:/VISIT_NOT_ELIGIBLE/);
+ }
+ assert.equal(f.db.prepare("SELECT count(*) n FROM workforce_station_visit_receipts").get().n,0);
+ }finally{f.db.close()}
+});

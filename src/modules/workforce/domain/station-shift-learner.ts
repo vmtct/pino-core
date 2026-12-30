@@ -6,6 +6,7 @@ import type {StationFact,StationShiftScope} from "./station-shift";
 
 export type StationLearnerVisit=Readonly<{
   id:string;centerId:string;checkedInAt:string;checkedOutAt:string|null;
+  offRoster?:Readonly<{version:number;date:string;time:string}>;
   attribution:
     | Readonly<{status:"EXACT";scope:StationShiftScope;source:"REGISTRATION"|"RECURRING_PLACEMENT"|"RECORDED"}>
     | Readonly<{status:"UNRESOLVED"|"AMBIGUOUS"}>

@@ -1,3 +1,4 @@
+import {StationShiftLearnerProjection} from "./station-shift-learner-projection";
 /** PAP-3177: internal command candidate, not mounted in HTTP.
  * Caller must first enforce the feature-owned permission and exact Center ACL.
  * This service additionally verifies the real self actor, active leader duty
@@ -57,6 +58,35 @@ export class StationShiftCommandStore{
   if(current.userId!==actor.userId||current.sessionId!==actor.sessionId||current.responsibilityId!==actor.responsibilityId)
    throw rule("LEADER_CONTEXT_REQUIRED");
  }
+ /** Internal only. Dedicated ACL is mandatory, even for a leader with confirmation rights. */
+ async acceptOffRoster(context:RequestContext,actor:StationActor,visitId:string,version:number,reason:string,
+   authorizeAcceptance:(db:D1Database,scope:StationShiftScope)=>Promise<void>){
+  parseCanonicalId(visitId);
+  if(!Number.isSafeInteger(version)||version<1||!["EXTRA_SESSION","MAKEUP_SESSION","TRIAL_SESSION"].includes(reason))throw rule("INVALID_COMMAND");
+  const {scope}=actor,{centerId,workDate,shiftTemplateId}=scope;
+  const guard=new StationShiftReadGuard(this.db),now=this.clock().toISOString();
+  await authorizeAcceptance(guard,scope);
+  await this.actor(guard,scope,context,actor);
+  const prior=await guard.prepare(`SELECT audit_id,accepted_at FROM workforce_station_visit_receipts WHERE visit_id=? AND visit_version=? AND center_id=? AND work_date=? AND shift_template_id=? AND actor_user_id=? AND session_id=? AND reason=?`)
+   .bind(visitId,version,centerId,workDate,shiftTemplateId,actor.userId,actor.sessionId,reason).first<{audit_id:string;accepted_at:string}>();
+  if(prior)return {...prior};
+  const state=await new StationShiftStateReader(guard).read(scope);
+  if(state.status!=="OPEN"||now<state.openedAt)throw rule("STATION_NOT_OPEN");
+  const evidence=await new StationShiftLearnerProjection(guard).observe(scope,now);
+  const source=evidence.visits.find(v=>v.id===visitId)?.offRoster;
+  if(!evidence.complete||!source||source.date!==workDate||source.version!==version)throw rule("VISIT_NOT_ELIGIBLE");
+  const window=await guard.prepare("SELECT id FROM workforce_shift_templates WHERE id=? AND start_local_time<=? AND end_local_time>?")
+   .bind(shiftTemplateId,source.time,source.time).first();
+  if(!window)throw rule("VISIT_OUTSIDE_SHIFT");
+  const audit=createAuditEvent(context,"WORKFORCE_STATION_VISIT_ACCEPTED","student_visit",parseCanonicalId(visitId),
+   {centerId,workDate,shiftTemplateId,reason,version},{type:"user",id:parseCanonicalId(actor.userId)},now);
+  if(this.clock().getTime()-Date.parse(now)>10000)throw rule("STATION_OBSERVATION_EXPIRED");
+  await guard.commit([new AuditRepository(this.db).prepareAppend(audit),
+   this.db.prepare(`INSERT INTO workforce_station_visit_receipts(visit_id,visit_version,center_id,work_date,shift_template_id,actor_user_id,session_id,reason,accepted_at,audit_id)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`).bind(visitId,version,centerId,workDate,shiftTemplateId,actor.userId,actor.sessionId,reason,now,audit.id)]);
+  return {audit_id:audit.id,accepted_at:now};
+ }
+
  /** Header and drawer data. No personal identifiers, source rows or writable system facts. */
  async review(context:RequestContext,staffId:string,scope:StationShiftScope){
   const guard=new StationShiftReadGuard(this.db);

@@ -63,6 +63,12 @@ export class StationShiftLearnerProjection {
       const ownerByClass=new Map<string,ShiftCandidateRow[]>();
       for(const row of owners){const key=keyOf(row.class_id,row.work_date),list=ownerByClass.get(key)??[];list.push(row);ownerByClass.set(key,list);}
       const arrivalById=new Map(evidence.arrivals.map(row=>[row.id,row]));
+      const receipts=(await this.db.prepare(`SELECT b.visit_id,b.visit_version,b.work_date,b.shift_template_id FROM workforce_station_visit_receipts b
+        JOIN student_visits v ON v.id=b.visit_id WHERE b.center_id=? AND (v.checked_out_at IS NULL OR b.work_date=?) ORDER BY b.visit_id LIMIT 2001`)
+        .bind(scope.centerId,scope.workDate).all<{visit_id:string;visit_version:number;work_date:string;shift_template_id:string}>());
+      if(!receipts.success||receipts.results.length>2000)return unavailable;
+      const recorded=new Map(receipts.results.map(r=>[r.visit_id,r]));
+
       const visits:StationLearnerVisit[]=evidence.visits.map(visit=>{
         const arrival=arrivalById.get(visit.id);const candidates:(StationVisitCandidate|null)[]=[];
         for(const row of classesByVisit.get(visit.id)??[]){
@@ -82,7 +88,18 @@ export class StationShiftLearnerProjection {
           for(const owner of ownerRows)candidates.push({scope:{centerId:owner.center_id,shiftTemplateId:owner.shift_template_id,workDate:owner.work_date},source:row.source,classId:row.class_id,startsLocal:owner.start_local_time,endsLocal:owner.end_local_time});
         }
         const attribution=arrival?resolveStationVisitAttribution({centerId:visit.center_id,arrivalDate:arrival.localDate,arrivalLocalTime:arrival.localTime,candidates}):{status:"UNRESOLVED" as const};
-        return {id:visit.id,centerId:visit.center_id,checkedInAt:visit.checked_in_at,checkedOutAt:visit.checked_out_at,attribution};
+        const receipt=recorded.get(visit.id);
+        if(receipt){
+          const recordedScope={centerId:scope.centerId,shiftTemplateId:receipt.shift_template_id,workDate:receipt.work_date};
+          const valid=(visit.version===receipt.visit_version||(visit.checked_out_at!==null&&visit.version===receipt.visit_version+1))&&arrival?.localDate===receipt.work_date&&!visit.source_registration_id&&
+            (!candidates.length||(attribution.status==="EXACT"&&attribution.scope.shiftTemplateId===receipt.shift_template_id));
+          return {id:visit.id,centerId:visit.center_id,checkedInAt:visit.checked_in_at,checkedOutAt:visit.checked_out_at,
+            attribution:valid?{status:"EXACT",scope:recordedScope,source:"RECORDED"}:{status:"AMBIGUOUS"}};
+        }
+        const offRoster=arrival&&!candidates.length&&!visit.source_registration_id&&!visit.checked_out_at
+          ? {version:visit.version,date:arrival.localDate,time:arrival.localTime}:undefined;
+
+        return {id:visit.id,centerId:visit.center_id,checkedInAt:visit.checked_in_at,checkedOutAt:visit.checked_out_at,...(offRoster?{offRoster}:{}),attribution};
       });
       return {scope,observedAt:now,complete:true,visits};
     }catch{return unavailable;}
