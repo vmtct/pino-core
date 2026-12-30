@@ -25,8 +25,8 @@ export async function dispatchTosCompanionV2Care(
   const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Record<string, unknown>;
 
   if (op === "state" && method === "GET") {
-    const centerId = parseCanonicalId<"center">(String(body.centerId ?? ""));
-    const studentProfileId = parseCanonicalId<"student_profile">(String(body.studentProfileId ?? ""));
+    const centerId = parseCanonicalId<"center">(typeof body.centerId === "string" ? body.centerId : "");
+    const studentProfileId = parseCanonicalId<"student_profile">(typeof body.studentProfileId === "string" ? body.studentProfileId : "");
     await access.authorize(principal, "pinoria.activity.view", { centerId });
     const data = await new CompanionV2Care(db, context).state(studentProfileId, centerId);
     return { status: 200, body: { data }, requestId: context.requestId };
@@ -41,7 +41,7 @@ export async function dispatchTosCompanionV2Care(
       message: "Support sessions cannot modify companions",
     });
   }
-  const centerId = parseCanonicalId<"center">(String(body.centerId ?? ""));
+  const centerId = parseCanonicalId<"center">(typeof body.centerId === "string" ? body.centerId : "");
   await access.authorize(principal, "pinoria.companion.feed", { centerId });
   const key = request.idempotencyKey ?? "";
   const service = new CompanionV2Care(db, context);

@@ -42,7 +42,7 @@ function integer(x: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number {
 }
 function id(value: unknown): CanonicalId {
   if (typeof value !== "string" || !isCanonicalId(value)) invalid("Canonical ID required");
-  return value as CanonicalId;
+  return value;
 }
 
 type FormSpec = {
@@ -299,7 +299,7 @@ export class CompanionV2Care {
         bondTier: (row.bond_tier as number | null) ?? 1,
         currentForm: (row.current_form as string | null) ?? initialForm,
         displayForm: (row.display_form as string | null) ?? initialForm,
-        openForms: row.open_forms_json ? JSON.parse(String(row.open_forms_json)) : [initialForm],
+        openForms: typeof row.open_forms_json === "string" ? (JSON.parse(row.open_forms_json) as string[]) : [initialForm],
         nickname: (row.nickname as string | null) ?? "",
         slot: (row.slot as string | null) ?? "idle",
         traded: Boolean(row.traded),

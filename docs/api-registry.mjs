@@ -127,7 +127,7 @@ comp(prefix+'grants',[...owner,'speciesId!','sourceKey!','kind!'],'Grant ID, kin
 comp(prefix+'owned',owner,'Grants, ownership and attendance progress',scoped,'POST');
 comp(prefix+'hatch',[...owner,'grantId!'],'Stable instance ID and replay flag',scoped+'; open visit and delivered PRESENT sessions for new hatch','POST');
 // PAP-3166. TOS Care & Progression backend (Staging, Center-scoped, non-support writes).
-const compCare=bind('tos','companion-v2-care','36a36736af8b3857aa9719b2e5789344699cec32','TOS Staff + active Center membership + pinoria.companion.feed (writes, non-support) or pinoria.activity.view (state read)');
+const compCare=bind('tos','companion-v2-care','7274c3bd624af538d731dd738ec0535340e9f70e','TOS Staff + active Center membership + pinoria.companion.feed (writes, non-support) or pinoria.activity.view (state read)');
 compCare(prefix+'state',[...owner],'Owned V2 companion progression states','TOS + pinoria.activity.view at Center','GET');
 for(const [op,fields,out] of [
   ['feed',[...owner,'grantId!','cropKey!','expectedVersion!','itemId (optional Sky Garden inventory consume)','Idempotency-Key!'],'XP gained, favorite/mutation flags, next level and version'],
