@@ -64,6 +64,8 @@ jobs:
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
         run: node scripts/nightly-staging-admission.mjs
       - run: npm ci
+      - name: Verify and emit Staging supplier contracts
+        run: node --test scripts/supplier-contracts.node-test.mjs && node scripts/emit-supplier-contracts.mjs
       - name: Verify immutable main, exact CI and staging-only bindings
         env:
           GH_TOKEN: ${{ github.token }}
@@ -280,6 +282,7 @@ jobs:
             staging-recovery.json
             staging-migration-receipt.json
             staging-release-receipt.json
+            supplier-contracts.json
             migration-before.json
             migration-after.json
             photo-lifecycle-pre.json
