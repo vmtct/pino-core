@@ -65,7 +65,10 @@ jobs:
         run: node scripts/nightly-staging-admission.mjs
       - run: npm ci
       - name: Verify and emit Staging supplier contracts
-        run: node --test scripts/supplier-contracts.node-test.mjs && node scripts/emit-supplier-contracts.mjs
+        run: |
+          set -euo pipefail
+          node --test scripts/supplier-contracts.node-test.mjs
+          git ls-tree -rz HEAD | node scripts/emit-supplier-contracts.mjs "$(git rev-parse HEAD)"
       - name: Verify immutable main, exact CI and staging-only bindings
         env:
           GH_TOKEN: ${{ github.token }}
