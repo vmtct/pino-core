@@ -12,6 +12,7 @@ import { validateIsoDate } from "../../operating-cycle/domain/operating-cycle";
 import type { ActiveStaffProvider, WorkforceShiftAuthorizer } from "./shift-operations-service";
 import { parseShiftCoverageSource, type ShiftAssignmentId, type StaffShiftAssignment } from "../domain/shift-operations";
 import type { CenterTimeContextProvider, TimekeepingSession, TimekeepingSessionId } from "../domain/timekeeping";
+import { projectEffectiveWorkWindow, type AssignmentTimingRow, type SessionTimingRow } from "./effective-work-window-service";
 
 export interface TimekeepingRequestContext extends RequestContext {
   policyEvidence?: Readonly<Record<string, unknown>>;
@@ -44,15 +45,43 @@ export interface TimekeepingPresenceBridge {
 interface SessionRow { id: string; staff_member_id: string; center_id: string; assignment_id: string | null; work_date: string; status: "OPEN" | "CLOSED"; check_in_at: string; check_out_at: string | null; close_mutation_id: string | null; created_at: string; updated_at: string }
 interface AssignmentRow { id: string; staff_member_id: string; center_id: string; work_date: string; shift_template_id: string; time_basis: "SHIFT_TEMPLATE" | "TEACHING_SESSIONS"; coverage_mode:"FULL_SHIFT"|"CLASSROOM_TIME"|"CUSTOM_RANGE"; effective_start_local:string|null; effective_end_local:string|null; coverage_source_json:string|null; coverage_decided_by_user_id:string|null; coverage_decided_at:string|null; term_week_id: string | null; status: "ACTIVE" | "CANCELLED"; assigned_by_user_id: string; assigned_at: string; cancelled_by_user_id: string | null; cancelled_at: string | null; cancellation_reason: string | null; replaces_assignment_id: string | null; created_at: string; updated_at: string }
 
+export interface TimekeepingAssignmentSummary {
+  displayLabel: string;
+  startLocalTime: string;
+  endLocalTime: string;
+  coverageMode: "FULL_SHIFT" | "CLASSROOM_TIME" | "CUSTOM_RANGE";
+  roleLabels: string[];
+}
+export type TimekeepingPayableStatus =
+  | "READY"
+  | "OPEN"
+  | "PENDING_RECONCILIATION"
+  | "UNSCHEDULED"
+  | "OUTSIDE_SHIFT_WINDOW";
+export interface TimekeepingPayrollSummary {
+  status: TimekeepingPayableStatus;
+  payableStartAt: string | null;
+  payableEndAt: string | null;
+  payableMinutes: number | null;
+  adjustmentNote: string | null;
+}
 export interface SelfTimekeepingHistoryRow extends TimekeepingSession {
   effective: { checkInAt:string; checkOutAt:string|null; durationSeconds:number|null };
   corrected:boolean;
+  assignmentSummary: TimekeepingAssignmentSummary | null;
+  payroll: TimekeepingPayrollSummary;
 }
 interface HistoryRow extends SessionRow {
   correction_id:string|null;
   corrected_check_in_at:string|null;
   corrected_check_out_at:string|null;
 }
+interface HistoryAssignmentRow extends AssignmentTimingRow {
+  status: "ACTIVE" | "CANCELLED";
+  display_label: string;
+}
+interface HistoryRoleRow { shift_assignment_id: string; role_type: string }
+interface HistorySessionTimingRow extends SessionTimingRow { assignment_id: string }
 
 export class WorkforceTimekeepingService {
   constructor(
@@ -188,12 +217,61 @@ export class WorkforceTimekeepingService {
       AND NOT EXISTS(SELECT 1 FROM workforce_timekeeping_corrections n WHERE n.supersedes_correction_id=c.id)
       WHERE s.staff_member_id=? AND s.center_id=? AND s.work_date BETWEEN ? AND ?
       ORDER BY s.work_date DESC,s.check_in_at DESC,s.id DESC`).bind(staffId, input.centerId, input.startDate, input.endDate).all<HistoryRow>();
-    return rows.results.map(row=>{
-      const checkInAt=row.corrected_check_in_at??row.check_in_at;
-      const checkOutAt=row.corrected_check_out_at??row.check_out_at;
-      const elapsed=checkOutAt===null?NaN:Date.parse(checkOutAt)-Date.parse(checkInAt);
-      return {...mapSession(row),corrected:row.correction_id!==null,
-        effective:{checkInAt,checkOutAt,durationSeconds:row.status==="CLOSED"&&Number.isFinite(elapsed)&&elapsed>0?elapsed/1000:null}};
+    const assignmentIds = [...new Set(rows.results.map(r => r.assignment_id).filter((id): id is string => typeof id === "string" && id.length > 0))];
+    const center = await this.centerTime.getCenterTimeContext(input.centerId);
+    const timeZone = center?.timeZone ?? "";
+    const assignmentMap = new Map<string, HistoryAssignmentRow>();
+    const roleMap = new Map<string, string[]>();
+    const sessionTimingMap = new Map<string, SessionTimingRow[]>();
+    if (assignmentIds.length > 0) {
+      const placeholders = assignmentIds.map(() => "?").join(",");
+      const [assignmentRows, roleRows, timingRows] = await Promise.all([
+        this.db.prepare(`SELECT a.id,a.work_date,a.shift_template_id,a.time_basis,a.coverage_mode,a.effective_start_local,a.effective_end_local,a.coverage_source_json,a.status,t.display_label,t.start_local_time,t.end_local_time
+          FROM workforce_shift_assignments a JOIN workforce_shift_templates t ON t.id=a.shift_template_id
+          WHERE a.staff_member_id=? AND a.center_id=? AND a.id IN (${placeholders})`)
+          .bind(staffId, input.centerId, ...assignmentIds).all<HistoryAssignmentRow>(),
+        this.db.prepare(`SELECT shift_assignment_id,role_type FROM workforce_shift_role_assignments
+          WHERE status='ACTIVE' AND shift_assignment_id IN (${placeholders})`)
+          .bind(...assignmentIds).all<HistoryRoleRow>(),
+        this.db.prepare(`SELECT r.shift_assignment_id assignment_id,s.id,s.scheduled_starts_local,s.scheduled_ends_local,s.status
+          FROM workforce_shift_role_assignments r JOIN sessions s ON s.id=r.target_id
+          WHERE r.status='ACTIVE' AND r.role_type='TEACHER' AND r.shift_assignment_id IN (${placeholders})
+          ORDER BY s.scheduled_starts_local,s.scheduled_ends_local,s.id`)
+          .bind(...assignmentIds).all<HistorySessionTimingRow>(),
+      ]);
+      for (const a of assignmentRows.results) assignmentMap.set(a.id, a);
+      for (const r of roleRows.results) {
+        const list = roleMap.get(r.shift_assignment_id) ?? [];
+        list.push(r.role_type);
+        roleMap.set(r.shift_assignment_id, list);
+      }
+      for (const s of timingRows.results) {
+        const list = sessionTimingMap.get(s.assignment_id) ?? [];
+        list.push(s);
+        sessionTimingMap.set(s.assignment_id, list);
+      }
+    }
+    return rows.results.map(row => {
+      const checkInAt = row.corrected_check_in_at ?? row.check_in_at;
+      const checkOutAt = row.corrected_check_out_at ?? row.check_out_at;
+      const elapsed = checkOutAt === null ? NaN : Date.parse(checkOutAt) - Date.parse(checkInAt);
+      const assignment = row.assignment_id ? assignmentMap.get(row.assignment_id) : undefined;
+      const assignmentSummary = assignment ? buildAssignmentSummary(assignment, roleMap.get(assignment.id) ?? []) : null;
+      const payroll = computeSessionPayrollSummary({
+        row,
+        checkInAt,
+        checkOutAt,
+        timeZone,
+        assignment,
+        sessions: assignment ? (sessionTimingMap.get(assignment.id) ?? []) : [],
+      });
+      return {
+        ...mapSession(row),
+        corrected: row.correction_id !== null,
+        effective: { checkInAt, checkOutAt, durationSeconds: row.status === "CLOSED" && Number.isFinite(elapsed) && elapsed > 0 ? elapsed / 1000 : null },
+        assignmentSummary,
+        payroll,
+      };
     });
   }
 
@@ -264,3 +342,121 @@ function timekeepingReceipt(db: D1Database, scope: string, replay: TimekeepingRe
 function conditionalTimekeepingReceipt(db: D1Database, scope: string, replay: TimekeepingReplayEvidence, sessionId: TimekeepingSessionId, at: string, mutationId: CanonicalId<"workforce_mutation">): D1PreparedStatement { return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM workforce_timekeeping_sessions WHERE id=? AND status='CLOSED' AND close_mutation_id=?)`).bind(createCanonicalId(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,sessionId,JSON.stringify({sessionId}),at,sessionId,mutationId); }
 function validateReplay(replay: TimekeepingReplayEvidence): void { if (!/^[0-9a-f]{64}$/.test(replay.idempotencyKeyHash) || !/^[0-9a-f]{64}$/.test(replay.requestFingerprint)) invalid("Timekeeping replay evidence is invalid"); }
 function replayConflict(): never { throw new DomainError({ code: ErrorCode.WorkforceTimekeepingConflict, message: "Timekeeping idempotency key conflicts with canonical history", category: "conflict", httpStatus: 409 }); }
+
+const SHIFT_ROLE_LABELS_VI: Record<string, string> = {
+  FRONT_DESK: "Tiếp tân",
+  TEACHER: "Giáo viên",
+  TEACHING_ASSISTANT: "Trợ giảng",
+  SHIFT_LEADER: "Trưởng ca",
+};
+const QUARTER_MS = 15 * 60_000;
+const VN_CLOCK_FMT = new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Ho_Chi_Minh" });
+
+function shortLocalClock(value: string | null | undefined): string {
+  if (!value) return "";
+  const match = value.match(/(?:T|^)(\d{2}:\d{2})(?::\d{2})?/);
+  return match?.[1] ?? value;
+}
+
+function fmtVnClock(ms: number): string {
+  const parts = VN_CLOCK_FMT.formatToParts(new Date(ms));
+  const h = parts.find(p => p.type === "hour")?.value ?? "00";
+  const m = parts.find(p => p.type === "minute")?.value ?? "00";
+  return `${h === "24" ? "00" : h}:${m}`;
+}
+
+function toVietnamLocalMs(value: string, workDate: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(value) || value.slice(0, 10) !== workDate) return null;
+  const stamp = value.length === 16 ? value + ":00" : value;
+  const epoch = Date.parse(stamp + "+07:00");
+  if (!Number.isFinite(epoch)) return null;
+  const roundTrip = new Date(epoch + 7 * 60 * 60_000).toISOString().slice(0, 19);
+  return roundTrip === stamp ? epoch : null;
+}
+
+function buildAssignmentSummary(assignment: HistoryAssignmentRow, roleTypes: readonly string[]): TimekeepingAssignmentSummary {
+  const roles = [...new Set(roleTypes.map(r => SHIFT_ROLE_LABELS_VI[r] ?? "").filter(Boolean))];
+  return {
+    displayLabel: assignment.display_label,
+    startLocalTime: shortLocalClock(assignment.effective_start_local ?? assignment.start_local_time),
+    endLocalTime: shortLocalClock(assignment.effective_end_local ?? assignment.end_local_time),
+    coverageMode: assignment.coverage_mode ?? (assignment.time_basis === "TEACHING_SESSIONS" ? "CLASSROOM_TIME" : "FULL_SHIFT"),
+    roleLabels: roles,
+  };
+}
+
+function computeSessionPayrollSummary(input: {
+  row: HistoryRow;
+  checkInAt: string;
+  checkOutAt: string | null;
+  timeZone: string;
+  assignment: HistoryAssignmentRow | undefined;
+  sessions: readonly SessionTimingRow[];
+}): TimekeepingPayrollSummary {
+  const empty = (status: TimekeepingPayableStatus, adjustmentNote: string | null = null): TimekeepingPayrollSummary => ({
+    status, payableStartAt: null, payableEndAt: null, payableMinutes: null, adjustmentNote,
+  });
+  if (input.row.status === "OPEN" || !input.checkOutAt) return empty("OPEN");
+  if (!input.row.assignment_id) return empty("UNSCHEDULED", "Phiên chấm công ngoài lịch phân công, chờ quản lý đối soát.");
+  if (!input.assignment || input.assignment.status !== "ACTIVE") return empty("PENDING_RECONCILIATION", "Ca phân công đã thay đổi hoặc cần đối soát.");
+  if (!["Asia/Ho_Chi_Minh", "Asia/Saigon"].includes(input.timeZone)) return empty("PENDING_RECONCILIATION");
+  const checkInMs = Date.parse(input.checkInAt);
+  const checkOutMs = Date.parse(input.checkOutAt);
+  if (!Number.isFinite(checkInMs) || !Number.isFinite(checkOutMs) || checkOutMs <= checkInMs) return empty("PENDING_RECONCILIATION");
+  const projection = projectEffectiveWorkWindow(input.assignment.id as ShiftAssignmentId, input.assignment, input.sessions);
+  if (projection.reconciliationRequired || !projection.windows.length) return empty("PENDING_RECONCILIATION", "Ca có thay đổi lịch dạy, chờ quản lý đối soát.");
+  const refs: Array<{ start: number; end: number }> = [];
+  for (const w of projection.windows) {
+    const start = toVietnamLocalMs(w.startsLocal, input.row.work_date);
+    const end = toVietnamLocalMs(w.endsLocal, input.row.work_date);
+    if (start === null || end === null || end <= start) return empty("PENDING_RECONCILIATION");
+    refs.push({ start, end });
+  }
+  const windows = input.assignment.coverage_mode === "CLASSROOM_TIME"
+    ? [{ start: Math.min(...refs.map(x => x.start)), end: Math.max(...refs.map(x => x.end)) }]
+    : refs;
+  const intervals: Array<{ start: number; end: number }> = [];
+  for (const ref of windows) {
+    const actualIn = Math.max(checkInMs, ref.start);
+    const actualOut = Math.min(checkOutMs, ref.end);
+    if (actualOut <= actualIn) continue;
+    // Match daily-salary.ts: late start rounds UP, early departure rounds DOWN relative to shift boundaries.
+    const start = ref.start + Math.ceil((actualIn - ref.start) / QUARTER_MS) * QUARTER_MS;
+    const end = ref.end - Math.ceil((ref.end - actualOut) / QUARTER_MS) * QUARTER_MS;
+    if (end > start) intervals.push({ start, end });
+  }
+  if (!intervals.length) return empty("OUTSIDE_SHIFT_WINDOW", "Giờ chấm công không nằm trong khung ca phân công.");
+  intervals.sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const item of intervals) {
+    const prev = merged.at(-1);
+    if (prev && item.start <= prev.end) prev.end = Math.max(prev.end, item.end);
+    else merged.push({ ...item });
+  }
+  const payableStart = merged[0]!.start;
+  const payableEnd = merged[merged.length - 1]!.end;
+  const payableMinutes = merged.reduce((sum, x) => sum + (x.end - x.start) / 60_000, 0);
+  if (!Number.isSafeInteger(payableMinutes) || payableMinutes <= 0) return empty("PENDING_RECONCILIATION");
+  const notes: string[] = [];
+  const startDiffMin = Math.round((payableStart - checkInMs) / 60_000);
+  const endDiffMin = Math.round((checkOutMs - payableEnd) / 60_000);
+  const refStart = Math.min(...windows.map(w => w.start));
+  const refEnd = Math.max(...windows.map(w => w.end));
+  if (checkInMs > refStart + 59_000 && startDiffMin > 0) {
+    notes.push(`Vào trễ ${Math.round((checkInMs - refStart) / 60_000)}p → tính từ ${fmtVnClock(payableStart)}`);
+  } else if (checkInMs < refStart - 59_000 && startDiffMin > 0) {
+    notes.push(`Vào sớm ${Math.round((refStart - checkInMs) / 60_000)}p → tính từ ${fmtVnClock(payableStart)}`);
+  }
+  if (checkOutMs < refEnd - 59_000 && endDiffMin > 0) {
+    notes.push(`Ra sớm ${Math.round((refEnd - checkOutMs) / 60_000)}p → tính đến ${fmtVnClock(payableEnd)}`);
+  } else if (checkOutMs > refEnd + 59_000 && endDiffMin > 0) {
+    notes.push(`Ra trễ ${Math.round((checkOutMs - refEnd) / 60_000)}p → tính đến ${fmtVnClock(payableEnd)}`);
+  }
+  return {
+    status: "READY",
+    payableStartAt: new Date(payableStart).toISOString(),
+    payableEndAt: new Date(payableEnd).toISOString(),
+    payableMinutes,
+    adjustmentNote: notes.length ? notes.join(" · ") : null,
+  };
+}
