@@ -119,7 +119,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     }
     const plsWish=await dispatchTosPlsWishRuntime(env,operatorContext,access,principal,proof,request);
     if(plsWish)return{status:plsWish.status,body:plsWish.body,requestId:context.requestId};
-    const companionCare=await dispatchTosCompanionV2Care(env.DB,operatorContext,access,principal,request,support);
+    const companionCare=await dispatchTosCompanionV2Care(env.DB,operatorContext,access,principal,request,Boolean(support));
     if(companionCare)return companionCare;
     const pathDiary=await dispatchTosPathDiaryTransport(env,operatorContext,access,principal,request);
     if(pathDiary)return{status:pathDiary.status,body:pathDiary.body,requestId:context.requestId};
