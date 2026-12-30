@@ -477,6 +477,8 @@ test("off-roster acceptance is scoped, audited, replayable and never checks out 
  await assert.rejects(accept(1,"OTHER"),/INVALID_COMMAND/);
  const receipt=await accept();
  assert.deepEqual(await accept(),receipt);
+ let checks=0;
+ await assert.rejects(accept(1,"TRIAL_SESSION",async()=>{if(++checks>1)throw Error("REVOKED")}),/REVOKED/);
  await assert.rejects(accept(1,"EXTRA_SESSION"),/VISIT_NOT_ELIGIBLE/);
  assert.equal(f.db.prepare("SELECT count(*) n FROM audit_events WHERE action='WORKFORCE_STATION_VISIT_ACCEPTED'").get().n,1);
  const projection=new StationShiftLearnerProjection(f.adapter);
@@ -500,5 +502,59 @@ test("no acceptance outside the Center, arrival window, or for registered or clo
  await assert.rejects(store.acceptOffRoster(requestContext,stationActor,id,1,"MAKEUP_SESSION",async()=>{}),index===2?/VISIT_OUTSIDE_SHIFT/:/VISIT_NOT_ELIGIBLE/);
  }
  assert.equal(f.db.prepare("SELECT count(*) n FROM workforce_station_visit_receipts").get().n,0);
+ }finally{f.db.close()}
+});
+
+for(const state of ["missing config","closed","ready","replay"])test("header ACL revocation before response: "+state,async()=>{
+ const f=fixture();
+ try{
+  const setup=new StationShiftCommandStore(f.adapter,()=>new Date(openAt));
+  if(state!=="missing config")f.publish();
+  if(state==="closed"||state==="replay")await setup.execute(requestContext,stationActor,openCommand);
+  if(state==="closed")await new StationShiftCommandStore(f.adapter,()=>new Date(closeAt)).execute(requestContext,stationActor,closeCommand);
+  const audits=countAudit(f);
+  let authorized=true;
+  const store=new StationShiftCommandStore(f.adapter,()=>new Date(state==="closed"?closeAt:openAt),async()=>{
+   if(!authorized)throw Error("REVOKED");
+   authorized=false;
+  });
+  const result=state==="replay"?store.execute(requestContext,stationActor,openCommand):store.review(requestContext,staff,scope);
+  await assert.rejects(result,/REVOKED/);
+  assert.equal(countAudit(f),audits);
+ }finally{f.db.close()}
+});
+
+import {publishStationChecklist} from "../src/modules/workforce/application/station-shift-checklist-publisher.ts";
+test("HO publication: Founder only, exact scope, immutable revision, audit and stale denial",async()=>{
+ const f=fixture();
+ try{
+  f.db.exec(`CREATE TABLE access_role_assignments(id TEXT,user_id TEXT,role_id TEXT,status TEXT,scope_type TEXT,scope_id TEXT,effective_from TEXT,effective_until TEXT);
+   CREATE TABLE access_roles(id TEXT,role_key TEXT,role_type TEXT,status TEXT);
+   CREATE TABLE access_permissions(id TEXT,permission_key TEXT);
+   CREATE TABLE access_role_permissions(role_id TEXT,permission_id TEXT);`);
+  const principal={userId:user,staffMemberId:staff,externalProvider:"local_password",externalSubject:"synthetic-staff"};
+  const publish=(patch={},ctx=requestContext,p=principal,db=f.adapter)=>publishStationChecklist(db,ctx,p,{shiftTemplateId:shift,centerId:null,items,expectedVersion:0,...patch});
+  await assert.rejects(publish(),e=>e.httpStatus===403);
+  f.run("INSERT INTO access_roles VALUES(?,'founder','system','active')",uid(12000));
+  f.run("INSERT INTO access_role_assignments VALUES(?,?,?,'active','GLOBAL',NULL,?,NULL)",uid(12001),user,uid(12000),"2020-01-01T00:00:00.000Z");
+  await assert.rejects(publish({},{...requestContext,environment:"production"}),/FOUNDER_REQUIRED/);
+  await assert.rejects(publish({},requestContext,{...principal,externalProvider:"support"}),/FOUNDER_REQUIRED/);
+  await assert.rejects(publish({centerId:A}),/SCOPE_INVALID/);
+  await assert.rejects(publish({items:items.slice(0,-1)}),/CONFIG_UNIFORM_MISSING/);
+  await assert.rejects(publish({items:[...items,{...items.at(-1),id:"X",ok:true}]}),/CONFIG_ITEM_INVALID/);
+  assert.equal(countAudit(f),0);
+  assert.equal((await publish()).version,1);
+  await assert.rejects(publish(),/STALE_CONFIG/);
+  assert.equal((await publish({expectedVersion:1})).version,2);
+  const reader=new StationShiftStateReader(f.adapter);
+  assert.equal((await reader.config(shift,1)).version,1);
+  assert.equal((await reader.config(shift)).version,2);
+  const revoked={...f.adapter,batch:async statements=>{
+   f.run("UPDATE access_roles SET status='inactive'");
+   return f.adapter.batch(statements);
+  }};
+  await assert.rejects(publish({expectedVersion:2},requestContext,principal,revoked));
+  assert.equal((await reader.config(shift)).version,2);
+  assert.equal(countAudit(f),2);
  }finally{f.db.close()}
 });

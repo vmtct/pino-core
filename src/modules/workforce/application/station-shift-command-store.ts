@@ -69,7 +69,11 @@ export class StationShiftCommandStore{
   await this.actor(guard,scope,context,actor);
   const prior=await guard.prepare(`SELECT audit_id,accepted_at FROM workforce_station_visit_receipts WHERE visit_id=? AND visit_version=? AND center_id=? AND work_date=? AND shift_template_id=? AND actor_user_id=? AND session_id=? AND reason=?`)
    .bind(visitId,version,centerId,workDate,shiftTemplateId,actor.userId,actor.sessionId,reason).first<{audit_id:string;accepted_at:string}>();
-  if(prior)return {...prior};
+  if(prior){
+   await authorizeAcceptance(this.db,scope);
+   await this.actor(this.db,scope,context,actor);
+   return {...prior};
+  }
   const state=await new StationShiftStateReader(guard).read(scope);
   if(state.status!=="OPEN"||now<state.openedAt)throw rule("STATION_NOT_OPEN");
   const evidence=await new StationShiftLearnerProjection(guard).observe(scope,now);
@@ -94,14 +98,18 @@ export class StationShiftCommandStore{
   const now=this.clock().toISOString(),reader=new StationShiftStateReader(guard);
   const state=await reader.read(scope);
   const base={scope,status:state.status,stateVersion:state.version,observedAt:now};
-  if(state.status==="CLOSED")return {...base,phase:null,checks:[],closedAt:state.closedAt};
+  // Revalidate even when no checklist projection is required.
+  const verified=async <T>(value:T):Promise<T>=>{
+   await this.actor(this.db,scope,context,actor);
+   return value;
+  };
+  if(state.status==="CLOSED")return verified({...base,phase:null,checks:[],closedAt:state.closedAt});
   const phase=state.status==="OPEN"?"CLOSE" as const:"OPEN" as const;
   const config=state.status==="OPEN"?state.config:await reader.config(scope.shiftTemplateId);
-  if(!config)return {...base,phase,checks:[],blocked:"STATION_CONFIG_UNAVAILABLE" as const};
+  if(!config)return verified({...base,phase,checks:[],blocked:"STATION_CONFIG_UNAVAILABLE" as const});
   const facts=await new StationShiftOperationalProjection(guard).observe(scope,phase,staffId,now);
   const checks=evaluateStationChecklist({scope,phase,now,config,checkedItemIds:[],observation:{scope,observedAt:now,facts}});
-  await this.actor(this.db,scope,context,actor);
-  return {...base,phase,configId:config.id,configVersion:config.version,checks};
+  return verified({...base,phase,configId:config.id,configVersion:config.version,checks});
  }
  private async replay(db:D1Database,actor:StationActor,scope:StationShiftScope,key:string,fingerprint:string):Promise<CommittedStationShift|null>{
   const row=await db.prepare(`SELECT id,center_id,shift_template_id,work_date,phase,version,config_version,occurred_at,checks_json,request_fingerprint
@@ -119,7 +127,11 @@ export class StationShiftCommandStore{
   const key=await sha256(idempotencyKey),fingerprint=await sha256(JSON.stringify([scope.centerId,scope.shiftTemplateId,scope.workDate,phase,expectedStateVersion,expectedConfigId,expectedConfigVersion,[...checkedItemIds].sort()]));
   const guard=new StationShiftReadGuard(this.db);
   await this.actor(guard,scope,context,actor);
-  const replay=await this.replay(guard,actor,scope,key,fingerprint);if(replay)return replay;
+  const replay=await this.replay(guard,actor,scope,key,fingerprint);
+  if(replay){
+   await this.actor(this.db,scope,context,actor);
+   return replay;
+  }
   const now=this.clock().toISOString(),reader=new StationShiftStateReader(guard);
   const current=await reader.read(scope);
   const activeConfig=current.status==="PENDING_OPEN"?await reader.config(scope.shiftTemplateId):undefined;
@@ -141,7 +153,10 @@ export class StationShiftCommandStore{
    // returning the exact prior receipt, including after a transport failure.
    await this.actor(this.db,scope,context,actor);
    const committed=await this.replay(this.db,actor,scope,key,fingerprint);
-   if(committed)return committed;
+   if(committed){
+    await this.actor(this.db,scope,context,actor);
+    return committed;
+   }
    throw rule("STATION_TRANSITION_NOT_COMMITTED");
   }
   return {id,scope:{...scope},phase,stateVersion:receipt.stateVersion,configId:receipt.configId,configVersion:receipt.configVersion,occurredAt:now,checks:receipt.checks};
