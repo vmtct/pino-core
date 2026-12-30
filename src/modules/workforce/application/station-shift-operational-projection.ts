@@ -3,6 +3,7 @@
  * Unmounted; command must recheck source consistency and actor/ACL on commit.
  */
 import {parseCanonicalId} from "../../../platform/ids/canonical-id";
+import {stationClassCandidates} from "../../delivery/application/station-shift-class-candidates";
 import {OccurrenceResolver} from "../../delivery/application/occurrence-resolver";
 import {readClassDayStatus} from "../../delivery/application/class-day-status";
 import {classStationFact,staffStationFact,type OperationalClass,type OperationalStaff,type OperationalWindow} from "../domain/station-shift-operational-facts";
@@ -25,7 +26,7 @@ export class StationShiftOperationalProjection{
       FROM workforce_shift_assignments a JOIN workforce_shift_templates t ON t.id=a.shift_template_id AND t.status='ACTIVE'
       WHERE a.center_id=? AND a.work_date=? AND a.status='ACTIVE'
        AND (t.scope_type='GLOBAL' OR (t.scope_type='CENTER' AND t.center_id=a.center_id))`).bind(...q),
-    this.db.prepare(`SELECT id FROM running_classes WHERE center_id=? AND status IN ('ACTIVE','INACTIVE') ORDER BY id LIMIT 251`).bind(scope.centerId),
+    stationClassCandidates(this.db,scope.centerId,scope.workDate,now),
     this.db.prepare(`SELECT DISTINCT r.running_class_id class_id,a.shift_template_id FROM workforce_running_class_responsibilities r
      JOIN workforce_shift_assignments a ON a.id=r.shift_assignment_id AND a.status='ACTIVE'
      WHERE a.center_id=? AND a.work_date=? AND r.status='ACTIVE'`).bind(...q),

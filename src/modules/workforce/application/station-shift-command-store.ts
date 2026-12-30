@@ -9,7 +9,7 @@ import type {RequestContext} from "../../../app/request-context";
 import {createAuditEvent} from "../../../platform/audit/audit-factory";
 import {AuditRepository} from "../../../platform/audit/audit-repository";
 import {createCanonicalId,parseCanonicalId} from "../../../platform/ids/canonical-id";
-import {planStationTransition,StationShiftRuleError,type StationActor,type StationCheck,type StationShiftPhase,type StationShiftScope} from "../domain/station-shift";
+import {evaluateStationChecklist,planStationTransition,StationShiftRuleError,type StationActor,type StationCheck,type StationShiftPhase,type StationShiftScope} from "../domain/station-shift";
 import {StationShiftStateReader} from "./station-shift-state-reader";
 import {StationShiftOperationalProjection} from "./station-shift-operational-projection";
 import {StationShiftReadGuard} from "./station-shift-read-guard";
@@ -32,21 +32,45 @@ const exactScope=(a:StationShiftScope,b:StationShiftScope)=>a.centerId===b.cente
 
 export class StationShiftCommandStore{
  constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
- private async actor(db:D1Database,scope:StationShiftScope,context:RequestContext,actor:StationActor):Promise<void>{
-  if(context.actor?.actorType!=="user"||context.actor.support||context.actor.actorId!==actor.userId||
-    !actor.activeLeader||!actor.openSession||!exactScope(scope,actor.scope))throw rule("LEADER_CONTEXT_REQUIRED");
-  // Read through the same guard so revocation before commit invalidates the entire batch.
-  const links=await readActiveStaffIdentityLinks(db,[],[actor.userId]);
-  if(links.length!==1||links[0]?.actorId!==actor.userId||links[0]?.staffId!==actor.staffId)throw rule("LEADER_CONTEXT_REQUIRED");
-  const row=await db.prepare(`SELECT l.id FROM workforce_staff_members m
-   JOIN workforce_timekeeping_sessions s ON s.id=? AND s.staff_member_id=m.id AND s.status='OPEN' AND s.check_in_at<=?
+ /** Internal use after Center-scoped self authorization. Never trust client role flags or IDs. */
+ async resolveLeader(db:D1Database,context:RequestContext,staffId:string,scope:StationShiftScope):Promise<StationActor>{
+  if(context.actor?.actorType!=="user"||context.actor.support)throw rule("LEADER_CONTEXT_REQUIRED");
+  const userId=context.actor.actorId;
+  const links=await readActiveStaffIdentityLinks(db,[],[userId]);
+  if(links.length!==1||links[0]?.actorId!==userId||links[0]?.staffId!==staffId)throw rule("LEADER_CONTEXT_REQUIRED");
+  const rows=await db.prepare(`SELECT l.id responsibilityId,s.id sessionId FROM workforce_staff_members m
+   JOIN workforce_timekeeping_sessions s ON s.staff_member_id=m.id AND s.status='OPEN' AND s.check_in_at<=?
    JOIN workforce_shift_assignments a ON a.id=s.assignment_id AND a.status='ACTIVE' AND a.staff_member_id=m.id AND a.center_id=s.center_id AND a.work_date=s.work_date
-   JOIN workforce_shift_leader_responsibilities l ON l.id=? AND l.status='ACTIVE' AND l.shift_assignment_id=a.id AND l.center_id=a.center_id AND l.shift_template_id=a.shift_template_id AND l.work_date=a.work_date
+   JOIN workforce_shift_leader_responsibilities l ON l.status='ACTIVE' AND l.shift_assignment_id=a.id AND l.center_id=a.center_id AND l.shift_template_id=a.shift_template_id AND l.work_date=a.work_date
    JOIN workforce_shift_templates t ON t.id=a.shift_template_id AND t.status='ACTIVE'
    JOIN centers c ON c.id=a.center_id AND c.status='active'
    WHERE m.status='active' AND m.id=? AND a.center_id=? AND a.shift_template_id=? AND a.work_date=?
-    AND (t.scope_type='GLOBAL' OR (t.scope_type='CENTER' AND t.center_id=c.id))`).bind(actor.sessionId,this.clock().toISOString(),actor.responsibilityId,actor.staffId,scope.centerId,scope.shiftTemplateId,scope.workDate).first();
-  if(!row)throw rule("LEADER_CONTEXT_REQUIRED");
+    AND (t.scope_type='GLOBAL' OR (t.scope_type='CENTER' AND t.center_id=c.id)) LIMIT 2`).bind(this.clock().toISOString(),staffId,scope.centerId,scope.shiftTemplateId,scope.workDate).all<{responsibilityId:string;sessionId:string}>();
+  const leader=rows.results[0];
+  if(!rows.success||rows.results.length!==1||!leader)throw rule("LEADER_CONTEXT_REQUIRED");
+  return {userId,staffId,sessionId:leader.sessionId,responsibilityId:leader.responsibilityId,scope,activeLeader:true,openSession:true};
+ }
+ private async actor(db:D1Database,scope:StationShiftScope,context:RequestContext,actor:StationActor):Promise<void>{
+  if(!actor.activeLeader||!actor.openSession||!exactScope(scope,actor.scope))throw rule("LEADER_CONTEXT_REQUIRED");
+  const current=await this.resolveLeader(db,context,actor.staffId,scope);
+  if(current.userId!==actor.userId||current.sessionId!==actor.sessionId||current.responsibilityId!==actor.responsibilityId)
+   throw rule("LEADER_CONTEXT_REQUIRED");
+ }
+ /** Header and drawer data. No personal identifiers, source rows or writable system facts. */
+ async review(context:RequestContext,staffId:string,scope:StationShiftScope){
+  const guard=new StationShiftReadGuard(this.db);
+  const actor=await this.resolveLeader(guard,context,staffId,scope);
+  const now=this.clock().toISOString(),reader=new StationShiftStateReader(guard);
+  const state=await reader.read(scope);
+  const base={scope,status:state.status,stateVersion:state.version,observedAt:now};
+  if(state.status==="CLOSED")return {...base,phase:null,checks:[],closedAt:state.closedAt};
+  const phase=state.status==="OPEN"?"CLOSE" as const:"OPEN" as const;
+  const config=state.status==="OPEN"?state.config:await reader.config(scope.shiftTemplateId);
+  if(!config)return {...base,phase,checks:[],blocked:"STATION_CONFIG_UNAVAILABLE" as const};
+  const facts=await new StationShiftOperationalProjection(guard).observe(scope,phase,staffId,now);
+  const checks=evaluateStationChecklist({scope,phase,now,config,checkedItemIds:[],observation:{scope,observedAt:now,facts}});
+  await this.actor(this.db,scope,context,actor);
+  return {...base,phase,configId:config.id,configVersion:config.version,checks};
  }
  private async replay(db:D1Database,actor:StationActor,scope:StationShiftScope,key:string,fingerprint:string):Promise<CommittedStationShift|null>{
   const row=await db.prepare(`SELECT id,center_id,shift_template_id,work_date,phase,version,config_version,occurred_at,checks_json,request_fingerprint

@@ -31,6 +31,7 @@ function fixture(){
     CREATE TABLE sessions(id TEXT PRIMARY KEY,center_id TEXT,local_date TEXT,scheduled_starts_local TEXT,scheduled_ends_local TEXT,status TEXT,running_class_id TEXT);
     CREATE TABLE subscriptions(id TEXT PRIMARY KEY,student_profile_id TEXT,center_id TEXT,lifecycle TEXT,service_starts_on TEXT,path_program_id TEXT);
     CREATE TABLE enrollments(id TEXT PRIMARY KEY,subscription_id TEXT,running_class_id TEXT,effective_from_local_date TEXT,effective_until_exclusive_local_date TEXT);
+    CREATE TABLE running_class_revisions(running_class_id TEXT,version INTEGER,effective_at TEXT,center_id TEXT,status TEXT,weekday_iso INTEGER,PRIMARY KEY(running_class_id,version));
     CREATE TABLE running_classes(id TEXT PRIMARY KEY,center_id TEXT,path_program_id TEXT,status TEXT DEFAULT "ACTIVE");
     CREATE TABLE delivery_class_opening_receipts(receipt_id TEXT PRIMARY KEY,center_id TEXT,running_class_id TEXT,local_date TEXT,opened_at TEXT,opened_by_staff_id TEXT);
     CREATE TABLE delivery_class_closing_events(opening_receipt_id TEXT,center_id TEXT,kind TEXT,version INTEGER,occurred_at TEXT,actor_staff_id TEXT);
@@ -318,4 +319,53 @@ test("receipt replay is denied after the current account changes staff",async()=
  f.run("UPDATE access_users SET staff_member_id=? WHERE id=?",uid(9500),user);
  await assert.rejects(store.execute(requestContext,stationActor,openCommand),/LEADER_CONTEXT_REQUIRED/);
  assert.equal(countTransitions(f),1);assert.equal(countAudit(f),1);
+});
+
+test("effective weekday selection avoids 250 unrelated classes but guards a same-day reschedule",async()=>{
+ const f=fixture();f.publish();
+ for(let n=0;n<260;n++){
+  const id=uid(10000+n);
+  f.run("INSERT INTO running_classes(id,center_id,path_program_id) VALUES(?,?,?)",id,A,uid(9900));
+  f.run("INSERT INTO running_class_revisions VALUES(?,1,?,?,'ACTIVE',2)",id,openAt,A);
+ }
+ f.run("INSERT INTO running_class_revisions VALUES(?,2,?,?,'ACTIVE',3)",uid(10000),closeAt,A);
+ const guard=new StationShiftReadGuard(f.adapter);
+ const facts=await new StationShiftOperationalProjection(guard).observe(scope,"OPEN",staff,openAt);
+ assert.deepEqual(facts[0],{key:"ALL_DUE_CLASSES_OPEN",status:"AVAILABLE",total:0,satisfied:0});
+ f.run("INSERT INTO running_class_revisions VALUES(?,3,?,?,'ACTIVE',3)",uid(10000),openAt,A);
+ await assert.rejects(guard.commit([guardedAudit(f)]));
+ assert.equal(countAudit(f),0);
+});
+test("missing class history blocks a transition instead of hiding the class",async()=>{
+ const f=fixture();f.publish();
+ f.run("INSERT INTO running_classes(id,center_id,path_program_id) VALUES(?,?,?)",uid(10000),A,uid(9900));
+ const facts=await new StationShiftOperationalProjection(f.adapter).observe(scope,"OPEN",staff,openAt);
+ assert.equal(facts[0].status,"UNAVAILABLE");
+});
+
+test("header review derives leader, shows missing config, reloads frozen close checks, then closed",async()=>{
+ const f=fixture();let now=openAt;const store=new StationShiftCommandStore(f.adapter,()=>new Date(now));
+ const review=()=>store.review(requestContext,staff,scope);
+ assert.equal((await review()).blocked,"STATION_CONFIG_UNAVAILABLE");f.publish();
+ const initial=await review();
+ assert.equal(initial.status,"PENDING_OPEN");assert.equal(initial.phase,"OPEN");
+ assert.equal(initial.checks.find(x=>x.itemId==="UNIFORM").status,"PENDING");
+ assert.equal(JSON.stringify(initial).includes(staff),false);assert.equal(countAudit(f),0);
+ await store.execute(requestContext,stationActor,openCommand);now=closeAt;
+ f.publish(2,[...items,{id:"extra",label:"Extra",phase:"CLOSE",kind:"ATTESTATION"}],shift,closeAt);
+ const active=await review();
+ assert.equal(active.status,"OPEN");assert.equal(active.phase,"CLOSE");assert.equal(active.configVersion,1);
+ assert.equal(active.checks.length,3);await store.execute(requestContext,stationActor,closeCommand);
+ const done=await review();assert.equal(done.status,"CLOSED");assert.equal(done.phase,null);
+ assert.equal(countAudit(f),2);
+});
+test("review rejects cross-Center, ordinary staff, delegated and ambiguous sessions",async()=>{
+ const f=fixture();f.publish();const store=new StationShiftCommandStore(f.adapter,()=>new Date(openAt));
+ await assert.rejects(store.review(requestContext,staff,{...scope,centerId:B}),/LEADER_CONTEXT_REQUIRED/);
+ await assert.rejects(store.review(requestContext,uid(9876),scope),/LEADER_CONTEXT_REQUIRED/);
+ await assert.rejects(store.review({...requestContext,actor:{...requestContext.actor,support:{}}},staff,scope),/LEADER_CONTEXT_REQUIRED/);
+ f.run("INSERT INTO workforce_timekeeping_sessions VALUES(?,?,?,?,?,'OPEN',?)",uid(9888),staff,assignment,A,day,openAt);
+ await assert.rejects(store.review(requestContext,staff,scope),/LEADER_CONTEXT_REQUIRED/);
+ await assert.rejects(store.execute(requestContext,stationActor,openCommand),/LEADER_CONTEXT_REQUIRED/);
+ assert.equal(countAudit(f),0);
 });
