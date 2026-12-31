@@ -1,3 +1,4 @@
+import {runStaffAvatarBootstrapForAccessUser} from "../../modules/pinoria/application/pinoria-avatar-bootstrap";
 import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal, AccessScopeType } from "../../modules/access-control/domain/types";
@@ -24,6 +25,7 @@ export async function dispatchBoAccessAdminControlPlane(
   access: AccessService,
   principal: AccessPrincipal,
   request: BoAccessRequest,
+  db?: D1Database,
 ): Promise<BoAccessAdminDispatchResult | null> {
   const path = request.path.replace(/^\/+|\/+$/g, "");
   if (!path.startsWith("access/")) return null;
@@ -138,14 +140,16 @@ export async function dispatchBoAccessAdminControlPlane(
     const body = objectBody(request.body);
     const scopeType = scopeTypeField(body.scopeType);
     const scopeId = scopeType === "GLOBAL" ? null : parseCanonicalId(stringField(body.scopeId));
+    const userId=parseCanonicalId<"access_user">(stringField(body.userId));
     const id = await access.assignRole(context, principal, {
-      userId: parseCanonicalId<"access_user">(stringField(body.userId)),
+      userId,
       roleId: parseCanonicalId<"access_role">(stringField(body.roleId)),
       scopeType,
       scopeId,
       ...(body.effectiveFrom === undefined ? {} : { effectiveFrom: stringField(body.effectiveFrom) }),
       ...(body.effectiveUntil === undefined ? {} : { effectiveUntil: nullableString(body.effectiveUntil) }),
     });
+    if(db&&scopeType==="CENTER"&&scopeId)await runStaffAvatarBootstrapForAccessUser(db,context,userId,parseCanonicalId<"center">(scopeId));
     return { status: 201, body: { data: { id } } };
   }
 

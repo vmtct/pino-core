@@ -1,3 +1,4 @@
+import { runAvatarBootstrap, runStaffAvatarBootstrapForActiveCenters } from "../../modules/pinoria/application/pinoria-avatar-bootstrap";
 import type { RequestContext } from "../../app/request-context";
 import { provisionPap1020StagingFixtures } from "../../app/pap1020-staging-fixture-provisioning";
 import { provisionPap1159G4StagingFixtures } from "../../app/pap1159-g4-staging-fixture-provisioning";
@@ -85,7 +86,12 @@ export async function dispatchStaffOnboardingTransport(
     if (!scoped && body.expectedVersion !== undefined) invalid("Expected version requires explicit Center scope");
     if (registrationReviewMatch[2] === "approve") {
       if (body.pin !== undefined) invalid("Manager-supplied Staff PIN is not accepted");
-      return { status: 201, body: { data: await registration.approve(context, principal, requestId, { idempotencyKey, ...(scoped ? {centerReview:scoped} : {}), assignments: assignments(body.assignments), pinoriaIdentity: registrationPinoriaIdentity(body.pinoriaIdentity), ...(body.existingStaffMemberId === undefined ? {} : { existingStaffMemberId: parseCanonicalId<"staff_member">(string(body.existingStaffMemberId)) }) }) } };
+      const grants=assignments(body.assignments);
+      const approved=await registration.approve(context, principal, requestId, { idempotencyKey, ...(scoped ? {centerReview:scoped} : {}), assignments: grants, pinoriaIdentity: registrationPinoriaIdentity(body.pinoriaIdentity), ...(body.existingStaffMemberId === undefined ? {} : { existingStaffMemberId: parseCanonicalId<"staff_member">(string(body.existingStaffMemberId)) }) });
+      for(const center of new Set(grants.filter(g=>g.scopeType==="CENTER"&&g.scopeId).map(g=>g.scopeId!))){
+        await runAvatarBootstrap(env.DB,context,{kind:"STAFF",id:approved.staffMemberId},parseCanonicalId<"center">(center));
+      }
+      return { status: 201, body: { data: approved } };
     }
     const reason = string(body.reason).trim();
     if (!reason) invalid("A rejection reason is required");
@@ -325,6 +331,7 @@ export async function dispatchStaffOnboardingTransport(
       studentProfileId,
       evidence,
     );
+    await runStaffAvatarBootstrapForActiveCenters(env.DB,context,staffMemberId);
     return { status: 200, body: { data: result } };
   }
   if (commandType !== "ONBOARD_STAFF_RECORD_ONLY") invalid("Unsupported staff onboarding command");

@@ -312,3 +312,32 @@ F2 render rules remain authoritative after selection, including Set WEBM replaci
 
 ### Surfaces
 TOS is the mutation surface: after successful House check-in it opens/resumes the visit candidate set and lets the learner choose one of three under the authenticated staff session. Pinoria TV is read-only and projects the same persisted candidate set/selection state; TV never creates, reranks or confirms choices.
+
+## PAP-3181 - Automatic Person Avatar readiness (Founder approved 2026-12-31)
+
+Staging pilot of the PAP-1974 Starter Set capability. On successful Center learner
+intake or Staff registration approval, an eligible active canonical Person with an
+untouched Self (or no Self) receives the existing published gender-selected Starter
+using its immutable catalog key and current membership revision. MALE selects
+starter-v001-khoi-dau-pinoria, FEMALE selects starter-v001-basic-nu. Unknown gender
+is held for confirmation; never infer from name. Parent-only and guest Persons do
+not qualify. Do not rewrite archived or legacy characters, any prior Starter
+receipt, an existing loadout, active Set or item ownership. A missing catalog is
+an observable gap, not a reason to select a different set.
+
+The initiating authorized operation supplies the audit actor and explicit Center.
+There is no new public grant route or permission bypass; no support-session
+automation. Reuse the canonical atomic create-with-Starter or late-claim writer
+including published revision, lifetime receipt, ownership, equip, audit and CAS.
+A later active Center role assignment, explicit Staff identity reconciliation or confirmed Learner gender also retries bootstrap. A failed secondary operation cannot roll back the committed intake, approval or
+check-in. Arrival recovery runs after the source commit through worker waitUntil
+and reads the exact recorded Visit or returned Staff session. A subsequent
+eligible lifecycle event may retry; concurrent claims converge under the existing
+storage constraints. Never replay or edit attendance history.
+
+The existing Staging maintenance cron provides a daily read-only aggregate
+readiness audit at 08:00 ICT; report Center and actor category counts for missing
+Self, archived Self, missing gender/catalog, missing Starter and incomplete
+customized Avatar. No PII, background grants, new migrations or Production write.
+The pilot requires exact-head CI, guarded Staging delivery and multi-Center
+authenticated verification before acceptance.
