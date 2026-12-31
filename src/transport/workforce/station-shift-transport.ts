@@ -4,7 +4,7 @@ import type {RequestContext} from "../../app/request-context";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {AccessService} from "../../modules/access-control/application/access-service";
 import {StaffCenterAssignmentReader} from "../../modules/access-control/application/staff-center-assignment";
-import {STATION_SHIFT_KEYS} from "../../modules/access-control/domain/station-shift-permissions";
+import {STATION_SHIFT_KEYS,STATION_SHIFT_WORKSPACE_KEY} from "../../modules/access-control/domain/station-shift-permissions";
 import {WorkforceStaffMemberAccessProofProvider} from "../../modules/workforce/application/staff-member-access-proof-provider";
 import {StationShiftCommandStore} from "../../modules/workforce/application/station-shift-command-store";
 import {StationShiftRuleError} from "../../modules/workforce/domain/station-shift";
@@ -30,6 +30,34 @@ export function stationInput(method:string,input:Record<string,unknown>){
  return {...slot,command:{phase,expectedStateVersion,expectedConfigId,expectedConfigVersion,checkedItemIds:checkedItemIds as string[],idempotencyKey} as const};
 }
 
+/** Read-only role admission. Never reads a shift/session or authorizes a lifecycle command. */
+export async function stationWorkspaceAdmission(env:Env,context:RequestContext,principal:AccessPrincipal,
+ method:string,input:Record<string,unknown>,key?:string){
+ if(method!=="GET"||key!==undefined||Object.keys(input).length!==1||typeof input.centerId!=="string"||!isCanonicalId(input.centerId))
+  throw new DomainError({code:ErrorCode.InvalidInput,httpStatus:400,category:"validation",message:"Invalid workspace admission request"});
+ const staffId=principal.staffMemberId;
+ const denied=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,httpStatus:403,category:"forbidden",message:"Shift Leader workspace permission required"});
+ if(env.APP_ENV!=="staging"||context.environment!=="staging"||principal.externalProvider==="support"||!staffId||
+  (context.actor&&(context.actor.actorType!=="user"||context.actor.support||context.actor.actorId!==principal.userId)))throw denied();
+ const db=env.DB,access=new AccessService(db),user=await access.validatePrincipal(principal);
+ const centerId=parseCanonicalId<"center">(input.centerId),now=new Date(),at=now.toISOString();
+ const proof=await new WorkforceStaffMemberAccessProofProvider(db).getProof(staffId);
+ if(!proof?.active)throw denied();
+ // Protected Founder is not an actual Staff TOS actor even if it has a linked StaffMember.
+ const founder=await db.prepare("SELECT 1 present FROM access_role_assignments a JOIN access_roles r ON r.id=a.role_id WHERE a.user_id=? AND a.status='active' AND r.status='active' AND r.role_key='founder' AND r.role_type='system' AND a.scope_type='GLOBAL' AND a.scope_id IS NULL AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?) LIMIT 1").bind(principal.userId,at,at).first();
+ if(founder)throw denied();
+ await new StaffCenterAssignmentReader(db).require(staffId,centerId,at);
+ const resource={centerId,targetStaffMemberId:staffId};
+ await access.authorizeSurface(user,"TOS",resource,proof);
+ await access.authorize(user,STATION_SHIFT_WORKSPACE_KEY,resource);
+ const center=await db.prepare("SELECT time_zone FROM centers WHERE id=? AND status='active'").bind(centerId).first<{time_zone:string}>();
+ if(!center)throw denied();
+ const parts=new Intl.DateTimeFormat("en-CA",{timeZone:center.time_zone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now);
+ const part=(type:string)=>parts.find(p=>p.type===type)?.value;
+ const workDate=[part("year"),part("month"),part("day")].join("-");
+ validateIsoDate(workDate,"workDate");
+ return {data:{userId:principal.userId,staffMemberId:staffId,centerId,workDate}};
+}
 /** Internal request validator. The Staging transport supplies the idempotency header. */
 export async function stationRequest(env:Env,context:RequestContext,principal:AccessPrincipal,method:string,input:Record<string,unknown>){
  if(env.APP_ENV!=="staging"||context.environment!=="staging"||principal.externalProvider==="support"||

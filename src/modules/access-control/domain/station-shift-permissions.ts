@@ -1,5 +1,7 @@
 /** PAP-3177. Exact role defaults for controlled Center rollout. These keys
  * alone confer no leadership and never replace the active assignment proof. */
+/** Workspace permission must be granted explicitly to a custom Center role; no implicit default. */
+export const STATION_SHIFT_WORKSPACE_KEY = "workforce.station_shift.workspace_access" as const;
 export const STATION_SHIFT_KEYS = ["workforce.station_shift.view_self", "workforce.station_shift.confirm_self"] as const;
 export const STATION_SHIFT_DEFAULTS = {
   manager: STATION_SHIFT_KEYS,

@@ -370,7 +370,7 @@ test("review rejects cross-Center, ordinary staff, delegated and ambiguous sessi
  assert.equal(countAudit(f),0);
 });
 
-import {stationInput,stationRequest} from "../src/transport/workforce/station-shift-transport.ts";
+import {stationInput,stationRequest,stationWorkspaceAdmission} from "../src/transport/workforce/station-shift-transport.ts";
 const slotInput={centerId:A,workDate:day,sessionId:session,assignmentId:assignment};
 test("request accepts only the own session selectors and exact manual command",()=>{
  assert.equal(stationInput("GET",slotInput).command,null);
@@ -634,4 +634,42 @@ test("HO publication: Founder only, exact scope, immutable revision, audit and s
   assert.equal((await reader.config(shift)).version,2);
   assert.equal(countAudit(f),2);
  }finally{f.db.close()}
+});
+
+test("explicit custom-role workspace access off duty; no station operation grant",async t=>{
+ t.mock.timers.enable({apis:["Date"],now:Date.parse(openAt)});
+ const f=fixture();
+ f.db.exec(`ALTER TABLE workforce_staff_members ADD COLUMN created_at TEXT;
+ ALTER TABLE workforce_staff_members ADD COLUMN updated_at TEXT;
+ CREATE TABLE access_role_assignments(id TEXT,user_id TEXT,role_id TEXT,status TEXT,scope_type TEXT,scope_id TEXT,effective_from TEXT,effective_until TEXT);
+ CREATE TABLE access_roles(id TEXT,role_key TEXT,role_type TEXT,status TEXT);
+ CREATE TABLE access_permissions(id TEXT,permission_key TEXT);
+ CREATE TABLE access_role_permissions(role_id TEXT,permission_id TEXT);`);
+ const role=uid(12000),grantId=uid(12001),assignmentId=uid(12002);
+ f.run("INSERT INTO access_roles VALUES(?,?,'custom','active')",role,"custom-opaque-name");
+ f.run("INSERT INTO access_role_assignments VALUES(?,?,?,'active','CENTER',?,?,NULL)",assignmentId,user,role,A,openAt);
+ f.run("DELETE FROM workforce_timekeeping_sessions");
+ const principal={userId:user,staffMemberId:staff,externalProvider:"local_password",externalSubject:"self"};
+ const env={DB:f.adapter,APP_ENV:"staging"};
+ const admit=(method="GET",input={centerId:A},key)=>stationWorkspaceAdmission(env,requestContext,principal,method,input,key);
+ await assert.rejects(admit(),e=>e.httpStatus===403);
+ f.run("INSERT INTO access_permissions VALUES(?,?)",grantId,"workforce.station_shift.workspace_access");
+ f.run("INSERT INTO access_role_permissions VALUES(?,?)",role,grantId);
+ assert.deepEqual(await admit(),{data:{userId:user,staffMemberId:staff,centerId:A,workDate:day}});
+ await assert.rejects(admit("POST"),e=>e.httpStatus===400);
+ await assert.rejects(admit("GET",{centerId:A,sessionId:session}),e=>e.httpStatus===400);
+ await assert.rejects(admit("GET",{centerId:A},"replay"),e=>e.httpStatus===400);
+ await assert.rejects(admit("GET",{centerId:B}),e=>e.httpStatus===403);
+ await assert.rejects(stationWorkspaceAdmission({...env,APP_ENV:"production"},requestContext,principal,"GET",{centerId:A}),e=>e.httpStatus===403);
+ await assert.rejects(stationWorkspaceAdmission(env,requestContext,{...principal,externalProvider:"support"},"GET",{centerId:A}),e=>e.httpStatus===403);
+ await assert.rejects(stationRequest(env,requestContext,principal,"GET",slotInput),e=>e.httpStatus===403);
+ const {executeWorkforceAsPrincipal}=await import("../src/transport/workforce/workforce-transport.ts");
+ const response=await executeWorkforceAsPrincipal(env,{method:"GET",path:"duty/station-shift/admission",body:{centerId:A}},principal); assert.equal(response.status,200);assert.deepEqual(response.body,await admit());
+ f.run("UPDATE access_role_assignments SET scope_type='GLOBAL',scope_id=NULL WHERE id=?",assignmentId);
+ await assert.rejects(admit(),e=>e.httpStatus===403);
+ f.run("UPDATE access_role_assignments SET scope_type='CENTER',scope_id=? WHERE id=?",A,assignmentId);
+ f.run("DELETE FROM access_role_permissions");
+ await assert.rejects(admit(),e=>e.httpStatus===403);
+ assert.equal(countAudit(f),0);
+ assert.equal(countTransitions(f),0);
 });

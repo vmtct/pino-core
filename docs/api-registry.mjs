@@ -147,7 +147,8 @@ for(const [op,fields,out] of [
 // Verified caller: pap3177-station-shift-storage.node-test.mjs via executeWorkforceAsPrincipal.
 // PAP-944 header integration pending. No verified live client or bulk/import/export.
 const stationAcl='Staging TOS, active self Staff, exact Center assignment, leader responsibility, open session + workforce.station_shift.view_self';
-const station=bind('workforce','station-shift-transport','34b62c22d675a811c9016c5ae5c01034acacdca7',stationAcl);
+const station=bind('workforce','station-shift-transport','b03682ff9709539ed2b114fec7f926305735b51c',stationAcl);
+station('duty/station-shift/admission',['centerId!'],'Own identity, Center and local date only; no duty or session','Staging TOS, active self Staff, exact Center and explicit workforce.station_shift.workspace_access; no operational grant');
 const stationSlot=['centerId!','workDate!','assignmentId!','sessionId!'];
 station('duty/station-shift',stationSlot,'Scope, state/version, phase, checklist facts or blocked reason, frozen revision when open');
 station('duty/station-shift',[...stationSlot,'phase!','expectedStateVersion!','expectedConfigId!','expectedConfigVersion!','checkedItemIds!','Idempotency-Key!'],
