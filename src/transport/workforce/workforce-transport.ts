@@ -25,6 +25,7 @@ import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce
 import { WorkforcePhotoSoftGateService, type CameraEvidencePhase } from "../../modules/workforce/application/timekeeping-photo-softgate-service";
 import { WorkforceTimekeepingService } from "../../modules/workforce/application/timekeeping-service";
 import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workforce/application/unscheduled-checkin-exception-service";
+import { scheduleAvatarBootstrap } from "../../modules/pinoria/application/pinoria-avatar-bootstrap";
 import { PinoriaStaffTimekeepingPresenceBridge } from "../../modules/pinoria/application/pinoria-staff-timekeeping-presence-bridge";
 import { WorkforceInternalTrainingService } from "../../modules/workforce/application/internal-training-service";
 import { FounderCenterOperationalReadService } from "../../modules/workforce/application/founder-center-operational-read-service";
@@ -42,12 +43,13 @@ import { dispatchReceptionReady } from "./reception-ready-transport";
 import { staffPinService } from "../tos/staff-pin-transport";
 import { appendTosActionIntents } from "./tos-action-intent-transport";
 
+type AvatarWaitUntil=(task:Promise<void>)=>void;
 export interface WorkforceRequest { method: string; path: string; body?: unknown; idempotencyKey?: string }
 export interface WorkforceTransportContext { serverObservedIp?: string; expectedCoreVersionId?: string }
 export interface WorkforceResponse { status: number; body: unknown; requestId: string }
 
-export async function executeWorkforceRequest(env:Env,request:WorkforceRequest,identity:VerifiedAccessIdentity,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{
-  return executeWorkforceWithPrincipal(env,request,access=>access.resolvePrincipal(identity),transport);
+export async function executeWorkforceRequest(env:Env,request:WorkforceRequest,identity:VerifiedAccessIdentity,transport:WorkforceTransportContext={},waitUntil?:AvatarWaitUntil):Promise<WorkforceResponse>{
+  return executeWorkforceWithPrincipal(env,request,access=>access.resolvePrincipal(identity),transport,undefined,waitUntil);
 }
 
 export async function executeWorkforceAsPrincipal(env:Env,request:WorkforceRequest,principal:AccessPrincipal,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{
@@ -58,15 +60,15 @@ export async function executeWorkforceStaffPinRequest(env:Env,request:WorkforceR
   return executeWorkforceWithPrincipal(env,request,async()=>staffPinService(env).resolve(token),transport);
 }
 
-export async function executeWorkforcePasswordRequest(env:Env,request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{
-  return executeWorkforceWithPrincipal(env,request,async()=>new StaffPasswordService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(token),transport);
+export async function executeWorkforcePasswordRequest(env:Env,request:WorkforceRequest,token:string,transport:WorkforceTransportContext={},waitUntil?:AvatarWaitUntil):Promise<WorkforceResponse>{
+  return executeWorkforceWithPrincipal(env,request,async()=>new StaffPasswordService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(token),transport,undefined,waitUntil);
 }
 
 export async function executeWorkforceSupportRequest(env:Env,request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{
   return executeWorkforceWithPrincipal(env,request,null,transport,token);
 }
 
-async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,resolve:((access:AccessService)=>Promise<AccessPrincipal>)|null,transport:WorkforceTransportContext,supportToken?:string):Promise<WorkforceResponse>{
+async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,resolve:((access:AccessService)=>Promise<AccessPrincipal>)|null,transport:WorkforceTransportContext,supportToken?:string,waitUntil?:AvatarWaitUntil):Promise<WorkforceResponse>{
   let context = createRequestContext(env.APP_ENV);
   try {
     preflightAccessRuntime(env.DB, context);
@@ -86,7 +88,7 @@ async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,re
     }
     const proof = principal.staffMemberId ? await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId) : null;
     await access.authorizeSurface(principal, "TOS", principal.staffMemberId ? { targetStaffMemberId: principal.staffMemberId } : {}, proof);
-    const body = await dispatch(env, context, access, principal, request, transport);
+    const body = await dispatch(env, context, access, principal, request, transport, waitUntil);
     return { status: request.method.toUpperCase() === "POST" ? 201 : 200, body, requestId: context.requestId };
   } catch (error) {
     const failure = error instanceof DomainError ? error : new DomainError({ code: ErrorCode.Internal, message: "Workforce operation failed", category: "internal", httpStatus: 500, cause: error });
@@ -94,7 +96,7 @@ async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,re
   }
 }
 
-async function dispatch(env: Env, context: ReturnType<typeof createRequestContext>, access: AccessService, principal: AccessPrincipal, request: WorkforceRequest, transport: WorkforceTransportContext): Promise<unknown> {
+async function dispatch(env: Env, context: ReturnType<typeof createRequestContext>, access: AccessService, principal: AccessPrincipal, request: WorkforceRequest, transport: WorkforceTransportContext, waitUntil?:AvatarWaitUntil): Promise<unknown> {
   const method = request.method.toUpperCase();
   const path = request.path.replace(/^\/+|\/+$/g, "");
   const input = objectBody(request.body);
@@ -256,7 +258,11 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   if (path === "timekeeping/history" && method === "GET") return { data: await timekeeping.listSelfSessions(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), startDate: stringField(input.startDate), endDate: stringField(input.endDate) }) };
   if (path === "timekeeping/check-in" && method === "POST") {
     if (!request.idempotencyKey?.trim()) invalid("Idempotency-Key is required for timekeeping check-in");
-    return { data: await timekeeping.checkInSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, parseCanonicalId<"center">(stringField(input.centerId)), parseCanonicalId<"shift_assignment">(stringField(input.assignmentId)), await optionalTimekeepingReplay(request,input)) };
+    const session=await timekeeping.checkInSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, parseCanonicalId<"center">(stringField(input.centerId)), parseCanonicalId<"shift_assignment">(stringField(input.assignmentId)), await optionalTimekeepingReplay(request,input));
+    if(!context.actor || context.actor.actorType!=="user" || !context.actor.support){
+      scheduleAvatarBootstrap(env.DB,{...context,actor:{actorType:"user",actorId:principal.userId,subject:principal.externalSubject,email:principal.email}},{kind:"STAFF",id:session.staffMemberId},session.centerId,waitUntil);
+    }
+    return { data:session };
   }
   if (path === "timekeeping/check-out" && method === "POST") {
     if (!request.idempotencyKey?.trim()) invalid("Idempotency-Key is required for timekeeping checkout");

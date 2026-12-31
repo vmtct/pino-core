@@ -63,6 +63,7 @@ import { bindTvRuntimeObservation, mayPersistTvRuntimeSource } from "./modules/d
 import {runScheduledPostCleanup} from "./modules/piner-post/application/post-attachment-cleanup-scheduled";
 import {runScheduledPhotoLifecycle} from "./modules/workforce/application/timekeeping-photo-lifecycle-scheduled";
 import {runScheduledMaintenance} from "./app/scheduled-maintenance";
+import {runScheduledAvatarReadinessAudit} from "./modules/pinoria/application/pinoria-avatar-readiness-audit";
 import {runScheduledStudentHouseGiftRecovery} from "./modules/pinoria/application/pinoria-student-house-gift-scheduled";
 
 export default {
@@ -72,6 +73,7 @@ export default {
       () => runScheduledPostCleanup(controller.cron, env),
       () => runScheduledPhotoLifecycle(controller.cron, env),
       () => runScheduledStudentHouseGiftRecovery(controller.cron, env),
+      () => runScheduledAvatarReadinessAudit(controller.cron, env,controller.scheduledTime),
     );
   },
   async fetch(request, env): Promise<Response> {
@@ -206,8 +208,8 @@ function assertExpectedCoreVersion(env: Env, transport: WorkforceTransportContex
 }
 
 export class WorkforceControlPlane extends GreenfieldGuardedEntrypoint {
-  async execute(request: WorkforceRequest, identity: VerifiedAccessIdentity, transport: WorkforceTransportContext = {}): Promise<WorkforceResponse> { assertExpectedCoreVersion(this.env, transport); return executeWorkforceRequest(this.env, request, identity, transport); }
-  async executeWithStaffPassword(request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{assertExpectedCoreVersion(this.env,transport);return executeWorkforcePasswordRequest(this.env,request,token,transport);}
+  async execute(request: WorkforceRequest, identity: VerifiedAccessIdentity, transport: WorkforceTransportContext = {}): Promise<WorkforceResponse> { assertExpectedCoreVersion(this.env, transport); return executeWorkforceRequest(this.env, request, identity, transport,task=>this.ctx.waitUntil(task)); }
+  async executeWithStaffPassword(request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{assertExpectedCoreVersion(this.env,transport);return executeWorkforcePasswordRequest(this.env,request,token,transport,task=>this.ctx.waitUntil(task));}
   async executeWithSupportSession(request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{assertExpectedCoreVersion(this.env,transport);return executeWorkforceSupportRequest(this.env,request,token,transport);}
   async executePlanning(request: WorkforcePlanningRequest, identity: VerifiedAccessIdentity, transport: WorkforceTransportContext = {}): Promise<WorkforcePlanningResponse> {
     assertExpectedCoreVersion(this.env, transport);
