@@ -9,6 +9,8 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { WorkforceDailySalaryResolver } from "./daily-salary-resolver";
+import { PayrollSourceReadSet } from "./payroll-adjustment-source-read-set";
+import { assertExtraTimeSource } from "./extra-time-source-eligibility";
 
 type StaffId=CanonicalId<"staff_member">;
 type AssignmentId=CanonicalId<"shift_assignment">;
@@ -72,8 +74,11 @@ export class StaffExtraTimeRequestService {
       " WHERE center_id=? AND staff_member_id=? AND ? BETWEEN period_start_date AND period_end_date LIMIT 1")
       .bind(input.centerId,staffId,input.workDate).first<{present:number}>();
     if(finalized)conflict("PAYROLL_EXTRA_REQUEST_FINALIZED_LOCK");
-    const projection=await new WorkforceDailySalaryResolver(this.db).resolve(staffId,input.centerId,input.workDate);
-    if(projection.status==="READY" && fullyCovered(start,end,projection.payableIntervals))
+    const readSet=new PayrollSourceReadSet();
+    await assertExtraTimeSource(this.db,readSet,{staffId,centerId:input.centerId,
+      assignmentId:input.assignmentId,workDate:input.workDate},start,end);
+    const projection=await new WorkforceDailySalaryResolver(this.db,readSet).resolve(staffId,input.centerId,input.workDate);
+    if(projection.status==="READY" && projection.payableIntervals.some(w=>Date.parse(w.startsAt)<end&&Date.parse(w.endsAt)>start))
       conflict("PAYROLL_EXTRA_ALREADY_PAID_STANDARD");
     const id=createCanonicalId<"payroll_extra_time_request">(),at=this.clock().toISOString();
     const event=createAuditEvent(context,"PAYROLL_EXTRA_TIME_REQUESTED","payroll_extra_time_request",id,
@@ -81,6 +86,7 @@ export class StaffExtraTimeRequestService {
       {type:"user",id:principal.userId},at);
     try{
       await new D1AtomicWriter(this.db).commit([
+        ...readSet.assertions(this.db),
         this.db.prepare("INSERT INTO payroll_extra_time_requests"+
           "(id,center_id,staff_member_id,assignment_id,work_date,requested_start_at,requested_end_at,"+
           "reason,status,created_by_user_id,created_at,idempotency_key)"+
@@ -135,18 +141,6 @@ function sameRequest(row:Row,input:ExtraTimeCreateInput,staffId:StaffId,start:nu
     conflict("PAYROLL_EXTRA_TIME_IDEMPOTENCY_MISMATCH");
   return project(row);
 }
-function fullyCovered(
-  start:number,end:number,intervals:readonly {startsAt:string;endsAt:string}[],
-):boolean {
-  let cursor=start;
-  for(const interval of [...intervals].sort((a,b)=>Date.parse(a.startsAt)-Date.parse(b.startsAt))) {
-    const from=Date.parse(interval.startsAt),to=Date.parse(interval.endsAt);
-    if(from>cursor)break;
-    cursor=Math.max(cursor,to);
-    if(cursor>=end)return true;
-  }
-  return false;
-}
 function normalizeInstant(value:string,workDate:string):number {
   if(typeof value!=="string"||
     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value))invalid();
@@ -176,6 +170,7 @@ function unavailable():never{
 }
 function writeFailure(cause:unknown):never{
   const s=String(cause);
+  if(/malformed JSON/i.test(s))conflict('PAYROLL_EXTRA_SOURCE_CHANGED');
   if(s.includes("PAYROLL_EXTRA_REQUEST_FINALIZED_LOCK"))conflict("PAYROLL_EXTRA_REQUEST_FINALIZED_LOCK");
   if(s.includes("PAYROLL_EXTRA_REQUEST_OVERLAP"))conflict("PAYROLL_EXTRA_REQUEST_OVERLAP");
   if(s.includes("PAYROLL_EXTRA_SHIFT_MISMATCH")||s.includes("PAYROLL_EXTRA_OUTSIDE_TIMEKEEPING"))
