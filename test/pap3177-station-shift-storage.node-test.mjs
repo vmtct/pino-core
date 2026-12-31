@@ -47,7 +47,7 @@ function fixture(){
   run("INSERT INTO workforce_shift_leader_responsibilities VALUES(?,?,?,?,?,'ACTIVE')",leader,assignment,A,shift,day);
   run("INSERT INTO workforce_timekeeping_sessions VALUES(?,?,?,?,?,'OPEN',?)",session,staff,assignment,A,day,openAt);
   db.exec(migration);
-  const adapter={prepare(sql){return{bind(...args){return{sql,async first(){return db.prepare(sql).get(...args)??null;},async all(){return{success:true,results:db.prepare(sql).all(...args)};}};}};},async batch(statements){db.exec("BEGIN");try{const results=[];for(const s of statements)results.push(await s.all());db.exec("COMMIT");return results;}catch(e){db.exec("ROLLBACK");throw e;}}};
+  const adapter={prepare(sql){return{all(){return this.bind().all()},bind(...args){return{sql,async first(){return db.prepare(sql).get(...args)??null;},async all(){return{success:true,results:db.prepare(sql).all(...args)};}};}};},async batch(statements){db.exec("BEGIN");try{const results=[];for(const s of statements)results.push(await s.all());db.exec("COMMIT");return results;}catch(e){db.exec("ROLLBACK");throw e;}}};
   const publish=(version=1,value=items,template=shift,at=openAt)=>run("INSERT INTO workforce_station_shift_checklist_revisions VALUES(?,?,?,?,?)",template,version,JSON.stringify(value),user,at);
   const transition=(phase,patch={})=>{
     const v=phase==="OPEN"?1:2,at=phase==="OPEN"?openAt:closeAt,id=uid(100+v),audit=uid(200+v);
@@ -589,11 +589,23 @@ test("HO publication: Founder only, exact scope, immutable revision, audit and s
   add(2,"Kiểm tra cửa","CHECK","PUBLISHED");
   await assert.rejects(publish({catalogItems}),/CATALOG_UNAVAILABLE/);
   const ref={...catalogItems[0],version:2};
+  const {shiftChecklist}=await import("../src/transport/ho/shift-checklist.ts");
+  const env={DB:f.adapter,APP_ENV:"staging",CLASS_OPENING_CHECKLIST_MODE:"CHECKLIST_V1"};
+  const get=()=>shiftChecklist(env,requestContext,principal,{method:"GET"});
+  assert.ok((await get()).body.data.templates.some(t=>t.id===shift));
+  const body={schema:1,shiftTemplateId:shift,centerId:null,expectedVersion:0,catalogItems:[ref,{...ref,phase:"CLOSE"}]};
+  const idempotencyKey=(await import("node:crypto")).createHash("sha256").update(JSON.stringify(body)).digest("hex");
+  const post=(patch={},key=idempotencyKey,ctx=requestContext)=>shiftChecklist(env,ctx,principal,{method:"POST",body:{...body,...patch},idempotencyKey:key});
+  await assert.rejects(post({items}),e=>e.httpStatus===400);
+  await assert.rejects(post({},"wrong"),e=>e.httpStatus===400);
+  await assert.rejects(post({},idempotencyKey,{...requestContext,environment:"production"}),e=>e.httpStatus===403);
   await assert.rejects(publish({catalogItems:[ref,ref]}),/CONFIG_ITEM_INVALID/);
   await assert.rejects(publish({catalogItems:[{...ref,label:"Fake"}]}),/CONFIG_ITEM_INVALID/);
   await assert.rejects(publish({items:[...items,{id:"free",label:"Fake",kind:"ATTESTATION",phase:"OPEN"}]}),/CONFIG_ITEM_INVALID/);
   assert.equal(countAudit(f),0);
-  assert.equal((await publish({catalogItems:[ref,{...ref,phase:"CLOSE"}]})).version,1);
+  assert.equal((await post()).body.data.version,1);
+  assert.equal((await post()).body.data.replayed,true);
+  assert.equal((await get()).body.data.templates.find(t=>t.id===shift).expectedVersion,1);
   const snapshot=()=>new StationShiftStateReader(f.adapter).config(shift,1);
   const frozen=await snapshot();
   assert.equal(frozen.items.at(-1).label,"Kiểm tra cửa");

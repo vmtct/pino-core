@@ -152,6 +152,11 @@ const stationSlot=['centerId!','workDate!','assignmentId!','sessionId!'];
 station('duty/station-shift',stationSlot,'Scope, state/version, phase, checklist facts or blocked reason, frozen revision when open');
 station('duty/station-shift',[...stationSlot,'phase!','expectedStateVersion!','expectedConfigId!','expectedConfigVersion!','checkedItemIds!','Idempotency-Key!'],
  'Transition receipt or identical replay',stationAcl+' + workforce.station_shift.confirm_self','POST');
+// PAP-3177 Pi3 manual JSON via HoChecklistControlPlane, no bulk writes.
+const shiftConfig=bind('ho','shift-checklist','646c4e93f548733b273d36ec4a620a6d5511f101','Staging Founder HO + BO entry + delivery.checklist.ho_view');
+shiftConfig('ho/checklist/shifts',[],'Pi3 snapshot: templates with latest revision + published catalog');
+shiftConfig('ho/checklist/shifts',['schema=1','shiftTemplateId!','centerId|null!','expectedVersion!','catalogItems[phase,itemId,version]!','Idempotency-Key SHA256!'],'One shift revision and frozen items or replay','Staging Founder HO + BO entry + delivery.checklist.ho_view + ho_manage','POST');
+contracts.at(-1).capabilitiesForThisOperation.jsonImport=true;
 const args=process.argv.slice(2);
 const query=args.filter(x=>x!=='--check').join(' ').toLowerCase();
 const matches=x=>JSON.stringify(x).toLowerCase().includes(query);
