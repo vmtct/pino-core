@@ -9,6 +9,8 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { WorkforceDailySalaryResolver } from "./daily-salary-resolver";
+import { PayrollSourceReadSet } from "./payroll-adjustment-source-read-set";
+import { assertExtraTimeSource } from "./extra-time-source-eligibility";
 import { resolvePayrollVerifiedNames } from "./payroll-verified-name";
 
 export type ExtraTimeDecisionType = "APPROVED" | "REJECTED";
@@ -145,10 +147,13 @@ export class BoExtraTimeReviewService {
     let approvedMinutes:number|null=null,amountMinor:number|null=null;
     let rateMinor:number|null=null,rateEntryId:string|null=null,rateVersion:number|null=null;
     let fingerprint:string|null=null;
+    const readSet=new PayrollSourceReadSet();
     if(input.decision==="APPROVED"){
       if(start!<Date.parse(request.requested_start_at)||end!>Date.parse(request.requested_end_at))
         conflict("PAYROLL_EXTRA_APPROVAL_OUTSIDE_REQUEST");
-      const projection=await new WorkforceDailySalaryResolver(this.db).resolve(
+      await assertExtraTimeSource(this.db,readSet,{staffId:request.staff_member_id,centerId:input.centerId,
+        assignmentId:request.assignment_id,workDate:request.work_date},start!,end!);
+      const projection=await new WorkforceDailySalaryResolver(this.db,readSet).resolve(
         request.staff_member_id as Parameters<WorkforceDailySalaryResolver["resolve"]>[0],
         input.centerId,request.work_date,
       );
@@ -177,6 +182,7 @@ export class BoExtraTimeReviewService {
       },{type:"user",id:principal.userId},reviewedAt);
     try {
       await new D1AtomicWriter(this.db).commit([
+        ...readSet.assertions(this.db),
         this.db.prepare("INSERT INTO payroll_extra_time_decisions("+
           "id,request_id,center_id,staff_member_id,work_date,decision,approved_start_at,"+
           "approved_end_at,approved_minutes,hourly_rate_minor,rate_entry_id,rate_version,"+
@@ -299,6 +305,7 @@ function unavailable():never{
 }
 function writeFailure(cause:unknown):never{
   const message=String(cause);
+  if(/malformed JSON/i.test(message))conflict('PAYROLL_EXTRA_SOURCE_CHANGED');
   if(message.includes("PAYROLL_EXTRA_")||message.includes("UNIQUE constraint failed"))
     conflict("PAYROLL_EXTRA_REVIEW_CONFLICT");
   if(message.includes("CHECK constraint failed"))invalid();

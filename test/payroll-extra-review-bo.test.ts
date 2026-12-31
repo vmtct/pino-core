@@ -62,10 +62,10 @@ async function fixture(options?:{lock?:boolean;from?:string;to?:string;staffId?:
     "(id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,"+
     "close_mutation_id,created_at,updated_at)"+
     " VALUES(?,?,?,?,?,'OPEN',?,NULL,NULL,?,?)")
-    .bind(session,staff,centerId,assignment,day,local("18:05"),now,now).run();
+    .bind(session,staff,centerId,assignment,day,local("17:30"),now,now).run();
   await db.prepare("UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?,"+
     "close_mutation_id=?,updated_at=? WHERE id=?")
-    .bind(local("20:59"),createCanonicalId<"workforce_mutation">(),now,session).run();
+    .bind(local("21:30"),createCanonicalId<"workforce_mutation">(),now,session).run();
   const rate=createCanonicalId<"staff_compensation">();
   await db.prepare("INSERT INTO workforce_staff_compensation_history"+
     "(id,staff_member_id,effective_from,amount_minor,currency,note,version,last_mutation_id,"+
@@ -77,7 +77,7 @@ async function fixture(options?:{lock?:boolean;from?:string;to?:string;staffId?:
     "(id,center_id,staff_member_id,assignment_id,work_date,requested_start_at,requested_end_at,"+
     "reason,status,created_by_user_id,created_at,idempotency_key)"+
     " VALUES(?,?,?,?,?,?,?,?, 'PENDING',?,?,?)")
-    .bind(request,centerId,staff,assignment,day,iso(options?.from??"18:05"),iso(options?.to??"18:15"),
+    .bind(request,centerId,staff,assignment,day,iso(options?.from??"17:35"),iso(options?.to??"17:45"),
       "Room setup took extra time",founder.userId,now,"pay803-req-"+index).run();
   if(options?.lock){
     // A withdrawn request permits settlement; pending requests cannot be finalized.
@@ -112,7 +112,7 @@ async function fixture(options?:{lock?:boolean;from?:string;to?:string;staffId?:
   }
   return {staff,request,assignment,session};
 }
-const action=(f:{request:string},type:"APPROVED"|"REJECTED"="APPROVED",from="18:06",to="18:12")=>({
+const action=(f:{request:string},type:"APPROVED"|"REJECTED"="APPROVED",from="17:36",to="17:42")=>({
   centerId,decision:type,reason:"Manager verified actual setup and work",
   ...(type==="APPROVED"?{approvedStartAt:local(from),approvedEndAt:local(to)}:{}),
 });
@@ -180,7 +180,7 @@ describe("PAP-803 BO extra-time review, immutable D1 decisions",()=>{
       {...founder,staffMemberId:f.staff as NonNullable<AccessPrincipal["staffMemberId"]>},centerId,day);
     expect(own.data.find(x=>x.id===f.request)).toMatchObject({status:"APPROVED",
       review:{type:"APPROVED",reason:"Manager verified actual setup and work",
-      approvedStartAt:iso("18:06"),approvedEndAt:iso("18:12")}});
+      approvedStartAt:iso("17:36"),approvedEndAt:iso("17:42")}});
     const replay=await review(founder,f,action(f),"pay803-partial-001");
     expect(replay.status).toBe(201);
     expect(data<ExtraTimeReviewRow>(replay).decision?.id).toBe(row.decision?.id);
@@ -230,6 +230,21 @@ describe("PAP-803 BO extra-time review, immutable D1 decisions",()=>{
     expect((await review(founder,locked,action(locked),"pay803-finalized")).status).toBe(409);
     const separate=await fixture();
     expect((await review(founder,separate,action(separate),"pay803-draft-other")).status).toBe(201);
+  });
+  it("PAP-3182 revalidates corrected actual presence before approving; stale requests can still be rejected",async()=>{
+    const f=await fixture();
+    const before=await db.prepare("SELECT check_in_at,check_out_at FROM workforce_timekeeping_sessions WHERE id=?")
+      .bind(f.session).first<{check_in_at:string;check_out_at:string}>();
+    await db.prepare("INSERT INTO workforce_timekeeping_corrections"+
+      "(id,timekeeping_session_id,correction_type,reason,original_facts_json,corrected_check_in_at,"+
+      "corrected_check_out_at,created_by_user_id,supersedes_correction_id,created_at)"+
+      " VALUES(?,?,'CHECK_IN_AT',?,?,?,?,?,NULL,?)")
+      .bind(createCanonicalId<"timekeeping_correction">(),f.session,"Corrected arrival after review of evidence",
+        JSON.stringify({checkInAt:before!.check_in_at,checkOutAt:before!.check_out_at,
+          assignmentId:f.assignment,workDate:day}),
+        local("17:43"),before!.check_out_at,founder.userId,now).run();
+    expect((await review(founder,f,action(f),"pap3182-corrected")).status).toBe(409);
+    expect((await review(founder,f,action(f,"REJECTED"),"pap3182-reject-stale")).status).toBe(201);
   });
   it("concurrent attempts to review same request can only produce one decision",async()=>{
     const f=await fixture();

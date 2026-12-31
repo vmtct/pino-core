@@ -6,6 +6,7 @@ import {ensureInitialCenter} from "../src/modules/center/application/bootstrap";
 import {D1CenterRepository} from "../src/modules/center/infrastructure/d1/center-repository";
 import {WorkforceDailySalaryResolver} from "../src/modules/workforce/application/daily-salary-resolver";
 import {PayrollSourceReadSet} from "../src/modules/workforce/application/payroll-adjustment-source-read-set";
+import {assertExtraTimeSource,assertOutsideAssignmentEnvelope} from "../src/modules/workforce/application/extra-time-source-eligibility";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 
 const db=env.DB;
@@ -109,6 +110,40 @@ describe("PAP-800 D1 daily salary projection from Workforce sources",()=>{
   const recorded=await db.prepare("SELECT check_in_at,check_out_at FROM workforce_timekeeping_sessions WHERE id=?")
    .bind(sessionId).first();
   expect(recorded).toEqual(before);
+ });
+ it("PAP-3182 classroom envelope excludes gaps and partial overlap; only outside time qualifies",()=>{
+  const windows=[{startsLocal:workDate+"T18:00",endsLocal:workDate+"T19:00"},
+    {startsLocal:workDate+"T20:00",endsLocal:workDate+"T21:00"}];
+  const stamp=(s:string)=>Date.parse(dateTime(workDate,s));
+  expect(()=>assertOutsideAssignmentEnvelope(windows,workDate,stamp("17:45"),stamp("18:00"))).not.toThrow();
+  expect(()=>assertOutsideAssignmentEnvelope(windows,workDate,stamp("21:00"),stamp("21:15"))).not.toThrow();
+  expect(()=>assertOutsideAssignmentEnvelope(windows,workDate,stamp("19:15"),stamp("19:45"))).toThrow();
+  expect(()=>assertOutsideAssignmentEnvelope(windows,workDate,stamp("17:45"),stamp("18:01"))).toThrow();
+  expect(()=>assertOutsideAssignmentEnvelope([],workDate,stamp("17:45"),stamp("18:00"))).toThrow();
+ });
+ it("PAP-3182 fails closed on custom-range overlap, open attendance, and a changed source snapshot",async()=>{
+  const worker=await addStaff("PAP3182 Custom");
+  const assignment=await shift(worker,workDate,"18:00","21:00","CUSTOM_RANGE");
+  const session=await attendance(worker,assignment,workDate,"17:30",null);
+  const source={staffId:worker,centerId,assignmentId:assignment,workDate};
+  const a=Date.parse(dateTime(workDate,"17:35")),b=Date.parse(dateTime(workDate,"17:45"));
+  await expect(assertExtraTimeSource(db,new PayrollSourceReadSet(),source,a,b)).rejects.toMatchObject({httpStatus:409});
+  await db.prepare("UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?,close_mutation_id=?,updated_at=? WHERE id=?")
+    .bind(dateTime(workDate,"21:30"),createCanonicalId<"workforce_mutation">(),createdAt,session).run();
+  const observed=new PayrollSourceReadSet();
+  await assertExtraTimeSource(db,observed,source,a,b);
+  await expect(assertExtraTimeSource(db,new PayrollSourceReadSet(),source,b,Date.parse(dateTime(workDate,"18:05"))))
+    .rejects.toMatchObject({httpStatus:409});
+  await db.prepare("INSERT INTO workforce_timekeeping_corrections"+
+    "(id,timekeeping_session_id,correction_type,reason,original_facts_json,corrected_check_in_at,"+
+    "corrected_check_out_at,created_by_user_id,supersedes_correction_id,created_at)"+
+    " VALUES(?,?,'CHECK_IN_AT',?,?,?,?,?,NULL,?)")
+    .bind(createCanonicalId<"timekeeping_correction">(),session,"Corrected arrival after evidence review",
+      JSON.stringify({checkInAt:dateTime(workDate,"17:30"),checkOutAt:dateTime(workDate,"21:30"),
+        assignmentId:assignment,workDate}),
+      dateTime(workDate,"17:50"),dateTime(workDate,"21:30"),userId,createdAt).run();
+  await expect(db.batch(observed.assertions(db))).rejects.toThrow(/malformed JSON/i);
+  await expect(assertExtraTimeSource(db,new PayrollSourceReadSet(),source,a,b)).rejects.toMatchObject({httpStatus:409});
  });
  it("adds disjoint shift assignment minutes without double counting or using shift rate",async()=>{
   const worker=await addStaff("PAP800 Split");

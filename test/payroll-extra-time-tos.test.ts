@@ -53,10 +53,10 @@ async function shift(staff:string,targetCenter=centerId){
  await db.prepare("INSERT INTO workforce_timekeeping_sessions"+
   "(id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,"+
   "close_mutation_id,created_at,updated_at) VALUES(?,?,?,?,?,'OPEN',?,NULL,NULL,?,?)")
-  .bind(session,staff,targetCenter,assignment,day,at("18:05"),now,now).run();
+  .bind(session,staff,targetCenter,assignment,day,at("17:30"),now,now).run();
  await db.prepare("UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?,"+
   "close_mutation_id=?,updated_at=? WHERE id=?")
-  .bind(at("20:59"),createCanonicalId<"workforce_mutation">(),now,session).run();
+  .bind(at("21:30"),createCanonicalId<"workforce_mutation">(),now,session).run();
  return assignment;
 }
 async function call(who:AccessPrincipal,method:string,body:Record<string,unknown>,key?:string):Promise<Reply>{
@@ -64,7 +64,7 @@ async function call(who:AccessPrincipal,method:string,body:Record<string,unknown
   method,path:endpoint,body,...(key?{idempotencyKey:key}:{}),
  },who);
 }
-const payload=(startAt=at("18:05"),endAt=at("18:15"))=>({
+const payload=(startAt=at("17:35"),endAt=at("17:45"))=>({
  centerId,assignmentId,workDate:day,startAt,endAt,reason:"Arrived early to prepare the space",
 });
 const data=<T>(response:Reply):T=>(response.body as {data:T}).data;
@@ -117,8 +117,8 @@ describe("PAP-802 own-shift TOS extra-time requests",()=>{
   const previous=await call(staffUser,"POST",payload(),"pap802-first-01");
   expect(previous.status).toBe(201);
   expect((await call(staffUser,"POST",{...payload(),reason:"Other reason"}, "pap802-first-01")).status).toBe(409);
-  expect((await call(staffUser,"POST",payload(at("18:07"),at("18:20")),"pap802-overlap-01")).status).toBe(409);
-  const second=await call(staffUser,"POST",payload(at("20:45"),at("20:59")),"pap802-second-01");
+  expect((await call(staffUser,"POST",payload(at("17:37"),at("17:50")),"pap802-overlap-01")).status).toBe(409);
+  const second=await call(staffUser,"POST",payload(at("21:00"),at("21:15")),"pap802-second-01");
   expect(second.status).toBe(201);
   const history=data<{total:number;data:ExtraTimeRequest[]}>(await call(staffUser,"GET",{centerId,workDate:day}));
   expect(history.total).toBe(2);
@@ -128,8 +128,11 @@ describe("PAP-802 own-shift TOS extra-time requests",()=>{
  });
  it("rejects invalid ranges, foreign shifts, missing assignment/Timekeeping, cross-day and no request key",async()=>{
   expect((await call(staffUser,"POST",payload(at("19:00"),at("18:00")),"pap802-reverse-01")).status).toBe(400);
-  expect((await call(staffUser,"POST",payload(at("17:30"),at("18:00")),"pap802-outside-presence-01")).status).toBe(409);
+  expect((await call(staffUser,"POST",payload(at("17:20"),at("17:35")),"pap802-outside-presence-01")).status).toBe(409);
   expect((await call(staffUser,"POST",payload(at("18:30"),at("19:00")),"pap802-already-standard-01")).status).toBe(409);
+  expect((await call(staffUser,"POST",payload(at("17:50"),at("18:05")),"pap3182-cross-boundary")).status).toBe(409);
+  expect((await call(staffUser,"POST",payload(at("20:50"),at("21:05")),"pap3182-cross-end")).status).toBe(409);
+  expect((await call(staffUser,"POST",payload(at("21:20"),at("21:35")),"pap3182-beyond-checkout")).status).toBe(409);
   expect((await call(staffUser,"POST",payload(at("18:00"),"2026-10-21T00:00:00+07:00"),"pap802-day-01")).status).toBe(400);
   expect((await call(staffUser,"POST",{...payload(),assignmentId:createCanonicalId<"shift_assignment">()},"pap802-bad-assignment")).status).toBe(409);
   expect((await call(otherUser,"POST",{...payload(),staffMemberId:staffId},"pap802-other-shift")).status).toBe(409);
