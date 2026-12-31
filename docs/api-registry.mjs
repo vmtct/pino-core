@@ -143,6 +143,15 @@ for(const [op,fields,out] of [
 ]){
   compCare(prefix+op,fields,out,undefined,'POST');
 }
+// PAP-3177. Workforce dispatcher, stationRequest + StationShiftCommandStore. Draft Staging only.
+// Verified caller: pap3177-station-shift-storage.node-test.mjs via executeWorkforceAsPrincipal.
+// PAP-944 header integration pending. No verified live client or bulk/import/export.
+const stationAcl='Staging TOS, active self Staff, exact Center assignment, leader responsibility, open session + workforce.station_shift.view_self';
+const station=bind('workforce','station-shift-transport','34b62c22d675a811c9016c5ae5c01034acacdca7',stationAcl);
+const stationSlot=['centerId!','workDate!','assignmentId!','sessionId!'];
+station('duty/station-shift',stationSlot,'Scope, state/version, phase, checklist facts or blocked reason, frozen revision when open');
+station('duty/station-shift',[...stationSlot,'phase!','expectedStateVersion!','expectedConfigId!','expectedConfigVersion!','checkedItemIds!','Idempotency-Key!'],
+ 'Transition receipt or identical replay',stationAcl+' + workforce.station_shift.confirm_self','POST');
 const args=process.argv.slice(2);
 const query=args.filter(x=>x!=='--check').join(' ').toLowerCase();
 const matches=x=>JSON.stringify(x).toLowerCase().includes(query);

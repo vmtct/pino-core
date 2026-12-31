@@ -1,3 +1,5 @@
+import {DomainError} from "../../platform/errors/domain-error";
+import {ErrorCode} from "../../platform/errors/error-codes";
 import type {RequestContext} from "../../app/request-context";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {AccessService} from "../../modules/access-control/application/access-service";
@@ -28,7 +30,7 @@ export function stationInput(method:string,input:Record<string,unknown>){
  return {...slot,command:{phase,expectedStateVersion,expectedConfigId,expectedConfigVersion,checkedItemIds:checkedItemIds as string[],idempotencyKey} as const};
 }
 
-/** Internal Staging adapter. No public mount before role rollout and source qualification. */
+/** Internal request validator. The Staging transport supplies the idempotency header. */
 export async function stationRequest(env:Env,context:RequestContext,principal:AccessPrincipal,method:string,input:Record<string,unknown>){
  if(env.APP_ENV!=="staging"||context.environment!=="staging"||principal.externalProvider==="support"||
  (context.actor&&(context.actor.actorType!=="user"||context.actor.support||context.actor.actorId!==principal.userId)))return deny();
@@ -58,4 +60,31 @@ export async function stationRequest(env:Env,context:RequestContext,principal:Ac
  const actor=await store.resolveLeader(env.DB,current,staffId,scope);
  if(actor.sessionId!==sessionId)return deny();
  return command?store.execute(current,actor,{...command,scope}):store.review(current,staffId,scope);
+}
+
+/** PAP-3177. Draft Staging boundary. Keep deployment on hold until role and source qualification. */
+export async function stationOperation(env:Env,context:RequestContext,principal:AccessPrincipal,
+ method:"GET"|"POST",input:Record<string,unknown>,key?:string){
+ try{
+  if(Object.hasOwn(input,"idempotencyKey") || (method==="GET"?key!==undefined:!key?.trim()||key.trim()!==key))return invalid();
+  const data=await stationRequest(env,context,principal,method,method==="POST"?{...input,idempotencyKey:key}:input);
+  return {data};
+ }catch(error){
+  if(error instanceof DomainError)throw error;
+  if(error instanceof StationShiftRuleError){
+   const reason=error.code;
+   if(reason==="LEADER_CONTEXT_REQUIRED")throw new DomainError({code:ErrorCode.AccessPermissionDenied,
+    httpStatus:403,category:"forbidden",message:"Active shift leader required"});
+   if(["INVALID_COMMAND","INVALID_MANUAL_ANSWERS","INVALID_PHASE"].includes(reason))
+    throw new DomainError({code:ErrorCode.InvalidInput,httpStatus:400,category:"validation",
+     message:"Invalid station request",details:{reason}});
+   if(["STALE_STATE","STALE_CONFIG","CONFIG_UNAVAILABLE","INVALID_TRANSITION","IDEMPOTENCY_CONFLICT",
+    "CHECKLIST_NOT_READY","STATION_OBSERVATION_EXPIRED"].includes(reason))
+    throw new DomainError({code:ErrorCode.Conflict,httpStatus:409,category:"conflict",
+     message:"Review the current station checklist",details:{reason}});
+  }
+  // Never return D1 errors, raw source rows or an unverified success after a failed batch.
+  throw new DomainError({code:ErrorCode.DatabaseUnavailable,httpStatus:503,category:"infrastructure",
+   message:"Station evidence unavailable",details:{reason:"STATION_UNAVAILABLE"},cause:error});
+ }
 }

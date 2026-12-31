@@ -430,11 +430,41 @@ for(const role of ["manager","pa-staff"])test("real Center ACL and session bindi
  await assert.rejects(invoke("POST",{...body,centerId:B}));
  await assert.rejects(invoke("POST",{...body,sessionId:uid(11004)}));
  assert.equal(countAudit(f),0);
+ const {executeWorkforceAsPrincipal}=await import("../src/transport/workforce/workforce-transport.ts");
+ const send=(method,body,idempotencyKey,env="staging")=>executeWorkforceAsPrincipal(
+  {DB:f.adapter,APP_ENV:env},{method,path:"duty/station-shift",body,idempotencyKey},
+  {userId:user,staffMemberId:staff,externalProvider:"local_password",externalSubject:"self"});
+ const review=await send("GET",slotInput);
+ assert.equal(review.status,200,JSON.stringify(review.body));
+ assert.equal(review.body.data.status,"PENDING_OPEN");
+ assert.equal(JSON.stringify(review.body).includes(staff),false);
+ const {idempotencyKey,...payload}=body;
+ assert.equal((await send("POST",payload)).status,400);
+ assert.equal((await send("POST",body,idempotencyKey)).status,400);
+ assert.equal((await send("GET",{...slotInput,sessionId:uid(12012)})).status,403);
+ assert.equal((await send("GET",slotInput,undefined,"development")).status,404);
+ const pending=await send("POST",{...payload,checkedItemIds:[]},"pending-1");
+ assert.equal(pending.status,409);
+ assert.equal(pending.body.error.details.reason,"CHECKLIST_NOT_READY");
+ assert.equal(countAudit(f),0);
+ const result=await send("POST",payload,idempotencyKey);
+ assert.equal(result.status,201);
+ assert.equal((await send("POST",payload,idempotencyKey)).body.data.id,result.body.data.id);
+ assert.equal((await send("POST",payload,"another-key")).status,409);
+ assert.equal((await send("GET",slotInput)).body.data.phase,"CLOSE");
  const opened=await invoke("POST",body);
  assert.equal(opened.phase,"OPEN");assert.equal((await invoke("POST",body)).id,opened.id);
+ t.mock.timers.setTime(Date.parse(closeAt));
+ const close={...payload,phase:"CLOSE",expectedStateVersion:1,checkedItemIds:[]};
+ const closed=await send("POST",close,"close-1");
+ assert.equal(closed.status,201);
+ assert.equal(closed.body.data.phase,"CLOSE");
+ assert.equal((await send("GET",slotInput)).body.data.status,"CLOSED");
+ assert.equal((await send("POST",close,"close-1")).body.data.id,closed.body.data.id);
  f.run("DELETE FROM access_role_permissions WHERE permission_id=?",uid(11003));
  await assert.rejects(invoke("POST",body),e=>e.httpStatus===403);
- assert.equal(countAudit(f),1);
+ assert.equal((await send("POST",close,"close-1")).status,403);
+ assert.equal(countAudit(f),2);
 });
 
 test("local workerd D1: 9 staff, 11 other-shift visits, blocked close and replay",async()=>{
