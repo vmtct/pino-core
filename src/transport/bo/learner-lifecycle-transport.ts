@@ -1,3 +1,4 @@
+import {runAvatarBootstrap} from "../../modules/pinoria/application/pinoria-avatar-bootstrap";
 import {readSubscriptionUnitWriteMode} from "../../modules/membership/application/subscription-unit-runtime-mode";
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
@@ -184,12 +185,14 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     const existingParentUserId=body.existingParentUserId==null?null:id<"parent_user">(body.existingParentUserId);
     if(existingParentUserId&&(body.guardianDisplayName!==undefined||body.contactType!==undefined||body.contactValue!==undefined))invalid("Existing Parent selection cannot include new Parent fields");
     const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:studentIntakeContactType(body.contactType),contactValue:string(body.contactValue)};
-    return created(await new StudentIntakeService(db).createInCenter(context,{
+    const createdStudent=await new StudentIntakeService(db).createInCenter(context,{
       ...replay,...parentInput,displayName:string(body.displayName),mobile:body.mobile===undefined?null:nullableString(body.mobile),gender:studentIntakeGender(body.gender),
       birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),
       birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),
       relationshipType:guardianRelationshipType(body.relationshipType),...(body.effectiveFrom===undefined?{}:{effectiveFrom:string(body.effectiveFrom)}),
-    },centerId,principal.userId));
+    },centerId,principal.userId);
+    await runAvatarBootstrap(db,context,{kind:"LEARNER",id:createdStudent.studentProfileId},centerId);
+    return created(createdStudent);
   }
   if(method==="POST"&&path==="student-intakes"){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body),existingParentUserId=body.existingParentUserId==null?null:id<"parent_user">(body.existingParentUserId);if(existingParentUserId&&(body.guardianDisplayName!==undefined||body.contactType!==undefined||body.contactValue!==undefined))invalid("Existing Parent selection cannot include new Parent fields");const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue)};return created(await new StudentIntakeService(db).create(context,{...replay,...parentInput,displayName:string(body.displayName),gender:studentIntakeGender(body.gender),birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),relationshipType:guardianRelationshipType(body.relationshipType),effectiveFrom:string(body.effectiveFrom),mobile:body.mobile===undefined?null:nullableString(body.mobile)}));}
   const intakeVoid=/^student-intakes\/([0-9a-f-]{36})\/void$/.exec(path);
@@ -267,7 +270,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     if(Object.keys(body).length!==2||!Object.hasOwn(body,"expectedVersion")||(body.gender!=="MALE"&&body.gender!=="FEMALE"))invalid("Student gender must be MALE or FEMALE");
     if(!(await access.hasFounderCenterAuthority(principal,centerId)))
       await authorize(access,principal,"student.profile.edit",{centerId});
-    return ok(await students.updateGenderInCenter(context,studentId,{centerId,gender:body.gender,expectedVersion:integer(body.expectedVersion,1)}));
+    const updated=await students.updateGenderInCenter(context,studentId,{centerId,gender:body.gender,expectedVersion:integer(body.expectedVersion,1)});await runAvatarBootstrap(db,context,{kind:"LEARNER",id:studentId},centerId);return ok(updated);
   }
   if(method==="PATCH"&&studentMatch){
     const studentId=id<"student_profile">(studentMatch[1]!);

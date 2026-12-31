@@ -1,3 +1,4 @@
+import {scheduleVisitAvatarBootstrap} from "../../modules/pinoria/application/pinoria-avatar-bootstrap";
 import {scheduleGardenVisit} from "./garden-arrival";
 import {dispatchTosCompanionV2Care} from "./companion-v2-care";
 import {dispatchGardenPasswordRequest} from "./pinoria-garden-execution";
@@ -502,7 +503,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     if(method==="GET"&&path==="pinoria/presets"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});return{status:200,body:{data:await pinoria.listPresets()},requestId:context.requestId};}
     if(method==="GET"&&path==="pinoria/learners/recent"){const rawCenterId=requiredString(body.centerId);let centerId:ReturnType<typeof parseCanonicalId<"center">>;try{centerId=parseCanonicalId<"center">(rawCenterId);}catch{invalid("Invalid Center ID");}await access.authorize(principal,"student.arrival.manage",{centerId});return{status:200,body:{data:await pinoria.recentLearners(centerId)},requestId:context.requestId};}
     if(method==="GET"&&path==="pinoria/learners/search"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});return{status:200,body:{data:await pinoria.search(centerId,requiredString(body.query),optionalInteger(body.limit)??30)},requestId:context.requestId};}
-    if(method==="POST"&&path==="pinoria/house/check-in"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});const accepted=await pinoria.checkIn(context,{...evidence,studentProfileId:parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),centerId,presetId:body.presetId==null?null:parseCanonicalId<"pinoria_character_preset">(requiredString(body.presetId)),checkedInAt:requiredString(body.checkedInAt),actorUserId:principal.userId});scheduleGardenVisit(env.DB,operatorContext,accepted.visit.id,centerId,waitUntil);return{status:201,body:{data:accepted},requestId:context.requestId};}
+    if(method==="POST"&&path==="pinoria/house/check-in"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});const accepted=await pinoria.checkIn(context,{...evidence,studentProfileId:parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),centerId,presetId:body.presetId==null?null:parseCanonicalId<"pinoria_character_preset">(requiredString(body.presetId)),checkedInAt:requiredString(body.checkedInAt),actorUserId:principal.userId});scheduleVisitAvatarBootstrap(env.DB,operatorContext,accepted.visit.id,centerId,waitUntil);scheduleGardenVisit(env.DB,operatorContext,accepted.visit.id,centerId,waitUntil);return{status:201,body:{data:accepted},requestId:context.requestId};}
     // PAP-2431: the served Reception client uses verified checkout only.
     // Keep the historical receipt scope on the verified command below.
     if(method==="POST"&&path==="pinoria/house/check-out")invalid("Use verified-check-out for guardian handover");
@@ -526,7 +527,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     }
     const toppiResult=await dispatchToppiAttendanceTransport(env,operatorContext,access,principal,request);
     if(toppiResult)return{status:toppiResult.status,body:toppiResult.body,requestId:context.requestId};
-    const result=await dispatchDayOfLearningTransport(env,operatorContext,access,principal,request,"TOS",(visit,center)=>scheduleGardenVisit(env.DB,operatorContext,visit,center,waitUntil));
+    const result=await dispatchDayOfLearningTransport(env,operatorContext,access,principal,request,"TOS",(visit,center)=>{scheduleVisitAvatarBootstrap(env.DB,operatorContext,visit,center,waitUntil);scheduleGardenVisit(env.DB,operatorContext,visit,center,waitUntil);});
     if(!result)notFound();
     return{status:result.status,body:result.body,requestId:context.requestId};
   }catch(error){
