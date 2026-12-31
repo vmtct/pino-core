@@ -92,7 +92,10 @@ for(const close of [false,true]){
  ev(path+'/photo/{assetId}',['centerId!','id!','assetId!'],'Private image MIME + base64',read);
  ev(path+'/review',['centerId!','id!','expectedVersion!','verdict!','reason for rejection',...(close?[]:['roundId!','requestKey!'])],'Review result',read+' + delivery.opening_evidence.review'+(close?' + delivery.class_closing.review':''),'POST');
 }
-const config=bind('bo','checklist-configuration-transport','08aeaf4b0ce799bebfa4b1358934216d01691589','BO selected Center + delivery.class_checklist.view or scoped Founder');
+// PAP-3177 integration review: HO uses executeHoChecklistPasswordSession, BO uses the selected Center.
+// Capabilities check class scope without loading the catalog. Writes and closing require CHECKLIST_V1.
+// Team consumers: lib/checklist-configuration-facade.ts and lib/checklist-configuration-capability.ts.
+const config=bind('bo','checklist-configuration-transport','16a869962469554ee79c1b93dd364014da8b3de1','BO selected Center + delivery.class_checklist.view or scoped Founder');
 for(const suffix of ['checklist','closing-checklist']){
  const path='running-classes/{runningClassId}/'+suffix;
  config(path,['centerId!','runningClassId!'],'Catalog and current ordered assignment');

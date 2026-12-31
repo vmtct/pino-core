@@ -419,6 +419,14 @@ for(const role of ["manager","pa-staff"])test("real Center ACL and session bindi
  const fields=Object.fromEntries(Object.entries(openCommand).filter(([key])=>key!=='scope')),body={...slotInput,...fields};
  await assert.rejects(invoke("POST",body),e=>e.httpStatus===403);
  grant(uid(11003),"workforce.station_shift.confirm_self");
+ // A shared custom role may have GLOBAL assignments. Station grants are Center-only.
+ f.run("UPDATE access_role_assignments SET scope_type='GLOBAL',scope_id=NULL WHERE id=?",uid(11001));
+ await assert.rejects(invoke("GET",slotInput),e=>e.httpStatus===403);
+ await assert.rejects(invoke("POST",body),e=>e.httpStatus===403);
+ f.run("UPDATE access_role_assignments SET scope_type='CENTER',scope_id=? WHERE id=?",B,uid(11001));
+ await assert.rejects(invoke("GET",slotInput),e=>e.httpStatus===403);
+ await assert.rejects(invoke("POST",body),e=>e.httpStatus===403);
+ f.run("UPDATE access_role_assignments SET scope_id=? WHERE id=?",A,uid(11001));
  await assert.rejects(invoke("POST",{...body,centerId:B}));
  await assert.rejects(invoke("POST",{...body,sessionId:uid(11004)}));
  assert.equal(countAudit(f),0);
