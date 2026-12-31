@@ -1,3 +1,4 @@
+import { stationOperation, stationWorkspaceAdmission } from "./station-shift-transport";
 import { academy } from "./academy";
 import { dispatchReceptionSubmit } from "./reception-submit-transport";
 import { dispatchReceptionLookup } from "./reception-lookup-transport";
@@ -220,6 +221,11 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   }
   if (path === "availability/items" && method === "PUT") return { data: await shifts.replaceOwnAvailabilityItems(principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion), availabilityItems(input.items)) };
   if (path === "availability/submit" && method === "POST") return { data: await shifts.submitOwnAvailability(context, principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion)) };
+  if(path==="duty/station-shift/admission") return stationWorkspaceAdmission(env,context,principal,method,input,request.idempotencyKey);
+  if(path==="duty/station-shift" && env.APP_ENV==="staging" && principal.externalProvider!=="support" &&
+     (method==="GET" || method==="POST")){
+    return stationOperation(env,context,principal,method,input,request.idempotencyKey);
+  }
   if(path==="duty/leader-handoff"&&env.APP_ENV==="staging"&&principal.externalProvider!=="support"&&(method==="GET"||method==="POST")){
     if(Object.keys(input).some(k=>!["centerId","workDate","sessionId"].includes(k)&&!(method==="POST"&&k==="note")))invalid("Unexpected handoff field");
     return {data:await duty.leaderHandoff(principal,{centerId:parseCanonicalId<"center">(stringField(input.centerId)),

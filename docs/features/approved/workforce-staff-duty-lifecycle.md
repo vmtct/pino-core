@@ -153,3 +153,7 @@ Implementation authority for the current extension is defined by `workforce-staf
 ## Acceptance and readiness
 
 F0 requires focused lifecycle tests, feature-contract verification, typecheck/lint, module-boundary verification, exact-head CI, and independent PRE-MAIN review before merge. F0 completion does not authorize F1/F2 runtime enforcement or production rollout.
+
+## Station Shift lifecycle extension (PAP-3177)
+
+Founder-approved M2 station opening/closing is governed by the bounded [Station Shift handoff](workforce-staff-duty-station-shift-handoff-v8.md). It does not change personal TimekeepingSession lifecycle or existing DutyInstance ownership.

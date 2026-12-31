@@ -121,6 +121,9 @@ export const PERMISSION_REGISTRY = [
 
   permission("workforce.reception.intake.submit_self", "workforce", "Record a reception inquiry", "Record consented customer interest during an assigned Front Desk shift at the selected Center.", "mutation", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),
   permission("workforce.reception.intake.lookup_self", "workforce", "Look up a reception contact", "Resolve a consented masked contact during an assigned Front Desk shift at the selected Center.", "read", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),
+  permission("workforce.station_shift.workspace_access", "workforce", "Access Shift Leader app", "Enter the Shift Leader workspace at the assigned Center, independently of check-in. Does not grant shift operations.", "read", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),
+  permission("workforce.station_shift.view_self", "workforce", "View station checklist", "Read the assigned Shift Leader checklist for the current personal session at this Center.", "read", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),
+  permission("workforce.station_shift.confirm_self", "workforce", "Confirm station shift", "Confirm opening or closing as the active Shift Leader with an open personal session at this Center.", "mutation", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),
   permission("workforce.reception.ready.view_self", "workforce", "View own reception readiness", "Read the opening receipt for an authorized own Front Desk slot.", "read", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),
   permission("workforce.reception.ready.confirm_self", "workforce", "Confirm reception readiness", "Confirm the assigned own Front Desk slot with private setup evidence, not timekeeping.", "mutation", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),
   permission("workforce.reception.ready.append_self", "workforce", "Append own reception setup", "Append evidence to an authorized own Front Desk READY receipt, not timekeeping.", "mutation", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),

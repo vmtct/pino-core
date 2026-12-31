@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { StaffRegistrationService } from "../src/app/staff-registration-service";
 import { StaffPrivateDataService } from "../src/app/staff-private-data-service";
 import { decryptStaffRegistrationPii, encryptStaffRegistrationPii } from "../src/app/staff-registration-pii";
-import { StaffRegistrationCenterPolicy, PA_REGISTRATION_PERMISSION_KEYS } from "../src/app/staff-registration-selected-center-policy";
+import { StaffRegistrationCenterPolicy } from "../src/app/staff-registration-selected-center-policy";
 import { StaffCenterDirectoryReadService } from "../src/app/staff-center-directory-read-service";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
@@ -60,7 +60,7 @@ for (const target of ["Staff","PA"] as const) void test("actual local service: e
     const access=new AccessService(db),service=new StaffRegistrationService(db,"local-only-test-password-pepper-at-least-32-chars",localPiiKey);
     const policy=new StaffRegistrationCenterPolicy(db,access);
     const managerRole=await access.createRole(dev(),founder,{roleKey:"local-manager-review",displayName:"Local Manager",permissionKeys:["team.bo.access","staff.registration.view","staff.registration.review","staff.record.view"]});
-    const staffRole=await access.createRole(dev(),founder,{roleKey:target==="PA"?"pa-staff":"local-staff-review",displayName:"Local "+target,permissionKeys:target==="PA"?[...PA_REGISTRATION_PERMISSION_KEYS]:["staff.schedule.view_self","session.roster.view","session.evidence.submit","delivery.class_opening.confirm_self"]});
+    const staffRole=await access.createRole(dev(),founder,{roleKey:target==="PA"?"pa-staff":"local-staff-review",displayName:"Local "+target,permissionKeys:target==="PA"?[...["staff.schedule.view_self","billing.manage"]]:["staff.schedule.view_self","session.roster.view","session.evidence.submit","delivery.class_opening.confirm_self"]});
     const managerId=createCanonicalId<"access_user">();
     raw.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)").run(managerId,at,at);
     const manager:AccessPrincipal={userId:managerId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-manager",email:"manager-local-only@pino.invalid"};

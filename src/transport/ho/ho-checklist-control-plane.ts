@@ -1,4 +1,5 @@
 /** PAP-2439: private HO Checklist password-session boundary. */
+import {shiftChecklist} from "./shift-checklist";
 import {createRequestContext} from "../../app/request-context";
 import {AccessService} from "../../modules/access-control/application/access-service";
 import {StaffPasswordService} from "../../modules/access-control/application/staff-password-service";
@@ -17,6 +18,7 @@ export async function executeHoChecklistPasswordSession(env:Env,request:BoAccess
   const access=new AccessService(env.DB);
   await access.validatePrincipal(principal);
   const actorContext={...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+  if(request.path==="ho/checklist/shifts")return {...await shiftChecklist(env,actorContext,principal,request),requestId:context.requestId};
   const response=await dispatchChecklistConfiguration(env,actorContext,access,principal,request,"HO",true);
   if(!response)throw new DomainError({code:ErrorCode.NotFound,message:"Checklist operation not found",category:"not_found",httpStatus:404});
   return {...response,requestId:context.requestId};

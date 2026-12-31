@@ -26,7 +26,11 @@ function fixture(){
  run("INSERT INTO access_users VALUES(?,'active'),(?,'inactive')",user,inactive);
  let beforeBatch:(()=>void)|null=null,failRead=false;
  const execute=({statement,args}:Stmt)=>{const q=sql.prepare(statement);return statement.trimStart().startsWith("INSERT")?{success:true,meta:{changes:Number(q.run(...args).changes)},results:[]}:{success:!failRead,meta:{changes:0},results:q.all(...args)};};
- const bind=(statement:string,args:SQLInputValue[])=>({statement,args,all:()=>Promise.resolve(execute({statement,args}))});
+ const bind=(statement:string,args:SQLInputValue[])=>({statement,args,all:()=>Promise.resolve(execute({statement,args})),first:()=>Promise.resolve().then(()=>{
+  const result=execute({statement,args});
+  if(!result.success)throw Error("D1 read failed");
+  return result.results[0]??null;
+ })});
  const db={prepare(statement:string){return {...bind(statement,[]),bind:(...args:SQLInputValue[])=>bind(statement,args)};},batch(stmts:Stmt[]){
    if(stmts.some(s=>s.statement.trimStart().startsWith("INSERT"))&&beforeBatch){const f=beforeBatch;beforeBatch=null;f();}
    sql.exec("BEGIN IMMEDIATE");
@@ -139,6 +143,10 @@ void test("candidate HO and BO configuration routes keep Founder and Center righ
   const capability=async(a:AccessService=access,e=env)=>dispatchChecklistConfiguration(e,context(managerPrincipal),a,managerPrincipal,capReq,"BO",true);
   const expectedCapability={surface:"BO",actorId:manager,environment:"development",mode:"CHECKLIST_V1",permissionKeys:[checklistPermissions.assignmentView,checklistPermissions.assignmentManage],scope:{centerId:center,runningClassId:klass}};
   assert.deepEqual((await capability())?.body.data,expectedCapability);
+  for(const phase of ["checklist","closing-checklist"]){
+   const missingClass={...capReq,path:"running-classes/"+id(999)+"/"+phase+"/capabilities"};
+   await assert.rejects(dispatchChecklistConfiguration(env,context(managerPrincipal),access,managerPrincipal,missingClass,"BO",true),status(404));
+  }
   const reader={...access,authorize:(_p:AccessPrincipal,key:string)=>key===checklistPermissions.assignmentManage?Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Manage denied",category:"forbidden",httpStatus:403})):Promise.resolve()} as unknown as AccessService;
   assert.deepEqual((await capability(reader))?.body.data,{...expectedCapability,permissionKeys:[checklistPermissions.assignmentView]});
   assert.deepEqual((await capability(access,{...env,CLASS_OPENING_CHECKLIST_MODE:"BRIDGE"}))?.body.data,{...expectedCapability,mode:"BRIDGE"});

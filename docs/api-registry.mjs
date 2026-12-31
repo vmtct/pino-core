@@ -92,7 +92,10 @@ for(const close of [false,true]){
  ev(path+'/photo/{assetId}',['centerId!','id!','assetId!'],'Private image MIME + base64',read);
  ev(path+'/review',['centerId!','id!','expectedVersion!','verdict!','reason for rejection',...(close?[]:['roundId!','requestKey!'])],'Review result',read+' + delivery.opening_evidence.review'+(close?' + delivery.class_closing.review':''),'POST');
 }
-const config=bind('bo','checklist-configuration-transport','08aeaf4b0ce799bebfa4b1358934216d01691589','BO selected Center + delivery.class_checklist.view or scoped Founder');
+// PAP-3177 integration review: HO uses executeHoChecklistPasswordSession, BO uses the selected Center.
+// Capabilities check class scope without loading the catalog. Writes and closing require CHECKLIST_V1.
+// Team consumers: lib/checklist-configuration-facade.ts and lib/checklist-configuration-capability.ts.
+const config=bind('bo','checklist-configuration-transport','16a869962469554ee79c1b93dd364014da8b3de1','BO selected Center + delivery.class_checklist.view or scoped Founder');
 for(const suffix of ['checklist','closing-checklist']){
  const path='running-classes/{runningClassId}/'+suffix;
  config(path,['centerId!','runningClassId!'],'Catalog and current ordered assignment');
@@ -140,6 +143,21 @@ for(const [op,fields,out] of [
 ]){
   compCare(prefix+op,fields,out,undefined,'POST');
 }
+// PAP-3177. Workforce dispatcher, stationRequest + StationShiftCommandStore. Draft Staging only.
+// Verified caller: pap3177-station-shift-storage.node-test.mjs via executeWorkforceAsPrincipal.
+// PAP-944 header integration pending. No verified live client or bulk/import/export.
+const stationAcl='Staging TOS, active self Staff, exact Center assignment, leader responsibility, open session + workforce.station_shift.view_self';
+const station=bind('workforce','station-shift-transport','b03682ff9709539ed2b114fec7f926305735b51c',stationAcl);
+station('duty/station-shift/admission',['centerId!'],'Own identity, Center and local date only; no duty or session','Staging TOS, active self Staff, exact Center and explicit workforce.station_shift.workspace_access; no operational grant');
+const stationSlot=['centerId!','workDate!','assignmentId!','sessionId!'];
+station('duty/station-shift',stationSlot,'Scope, state/version, phase, checklist facts or blocked reason, frozen revision when open');
+station('duty/station-shift',[...stationSlot,'phase!','expectedStateVersion!','expectedConfigId!','expectedConfigVersion!','checkedItemIds!','Idempotency-Key!'],
+ 'Transition receipt or identical replay',stationAcl+' + workforce.station_shift.confirm_self','POST');
+// PAP-3177 Pi3 manual JSON via HoChecklistControlPlane, no bulk writes.
+const shiftConfig=bind('ho','shift-checklist','646c4e93f548733b273d36ec4a620a6d5511f101','Staging Founder HO + BO entry + delivery.checklist.ho_view');
+shiftConfig('ho/checklist/shifts',[],'Pi3 snapshot: templates with latest revision + published catalog');
+shiftConfig('ho/checklist/shifts',['schema=1','shiftTemplateId!','centerId|null!','expectedVersion!','catalogItems[phase,itemId,version]!','Idempotency-Key SHA256!'],'One shift revision and frozen items or replay','Staging Founder HO + BO entry + delivery.checklist.ho_view + ho_manage','POST');
+contracts.at(-1).capabilitiesForThisOperation.jsonImport=true;
 const args=process.argv.slice(2);
 const query=args.filter(x=>x!=='--check').join(' ').toLowerCase();
 const matches=x=>JSON.stringify(x).toLowerCase().includes(query);
