@@ -9,6 +9,7 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { WorkforceDailySalaryResolver } from "./daily-salary-resolver";
+import { projectEffectiveWorkWindow, type AssignmentTimingRow, type SessionTimingRow } from "./effective-work-window-service";
 
 type StaffId=CanonicalId<"staff_member">;
 type AssignmentId=CanonicalId<"shift_assignment">;
@@ -72,8 +73,61 @@ export class StaffExtraTimeRequestService {
       " WHERE center_id=? AND staff_member_id=? AND ? BETWEEN period_start_date AND period_end_date LIMIT 1")
       .bind(input.centerId,staffId,input.workDate).first<{present:number}>();
     if(finalized)conflict("PAYROLL_EXTRA_REQUEST_FINALIZED_LOCK");
+    // PAP-3182: strictly validate against effective assigned work envelope and effective corrected closed attendance.
+    const assignment=await this.db.prepare(
+      "SELECT a.id,a.work_date,a.shift_template_id,a.time_basis,a.coverage_mode,a.effective_start_local,a.effective_end_local,a.coverage_source_json,a.status,t.start_local_time,t.end_local_time "+
+      "FROM workforce_shift_assignments a JOIN workforce_shift_templates t ON t.id=a.shift_template_id "+
+      "WHERE a.id=? AND a.staff_member_id=? AND a.center_id=? AND a.work_date=?"
+    ).bind(input.assignmentId,staffId,input.centerId,input.workDate)
+      .first<AssignmentTimingRow & {status:"ACTIVE"|"CANCELLED"}>();
+    if(!assignment||assignment.status!=="ACTIVE")conflict("PAYROLL_EXTRA_ASSIGNMENT_INVALID");
+    const roleSessions=(await this.db.prepare(
+      "SELECT s.id,s.scheduled_starts_local,s.scheduled_ends_local,s.status "+
+      "FROM workforce_shift_role_assignments r JOIN sessions s ON s.id=r.target_id "+
+      "WHERE r.shift_assignment_id=? AND r.status='ACTIVE' AND r.role_type='TEACHER' "+
+      "ORDER BY s.scheduled_starts_local,s.scheduled_ends_local,s.id"
+    ).bind(input.assignmentId).all<SessionTimingRow>()).results;
+    const effectiveWindow=projectEffectiveWorkWindow(input.assignmentId,assignment,roleSessions);
+    if(effectiveWindow.reconciliationRequired||!effectiveWindow.windows.length)
+      conflict("PAYROLL_EXTRA_RECONCILIATION_REQUIRED");
+    const envIntervals:Array<{start:number;end:number}>=[];
+    for(const w of effectiveWindow.windows){
+      const ws=toVietnamInstant(w.startsLocal,input.workDate),we=toVietnamInstant(w.endsLocal,input.workDate);
+      if(ws===null||we===null||we<=ws)conflict("PAYROLL_EXTRA_RECONCILIATION_REQUIRED");
+      envIntervals.push({start:ws,end:we});
+    }
+    const envelopes=assignment.coverage_mode==="CLASSROOM_TIME"
+      ?[{start:Math.min(...envIntervals.map(x=>x.start)),end:Math.max(...envIntervals.map(x=>x.end))}]
+      :envIntervals;
+    if(overlapsAny(start,end,envelopes))conflict("PAYROLL_EXTRA_OVERLAPS_STANDARD_SHIFT");
+    const attendanceRows=(await this.db.prepare(
+      "SELECT t.status,t.check_in_at,t.check_out_at,c.corrected_check_in_at,c.corrected_check_out_at "+
+      "FROM workforce_timekeeping_sessions t LEFT JOIN workforce_timekeeping_corrections c ON c.timekeeping_session_id=t.id "+
+      "AND NOT EXISTS(SELECT 1 FROM workforce_timekeeping_corrections n WHERE n.supersedes_correction_id=c.id) "+
+      "WHERE t.staff_member_id=? AND t.center_id=? AND t.work_date=? AND t.assignment_id=?"
+    ).bind(staffId,input.centerId,input.workDate,input.assignmentId)
+      .all<{status:"OPEN"|"CLOSED";check_in_at:string;check_out_at:string|null;corrected_check_in_at:string|null;corrected_check_out_at:string|null}>()).results;
+    if(!attendanceRows.length)conflict("PAYROLL_EXTRA_ATTENDANCE_MISSING");
+    if(attendanceRows.some(r=>r.status==="OPEN"||!r.check_out_at))conflict("PAYROLL_EXTRA_ATTENDANCE_OPEN");
+    const insideAttendance=attendanceRows.some(r=>{
+      const ci=Date.parse(r.corrected_check_in_at??r.check_in_at);
+      const co=Date.parse((r.corrected_check_out_at??r.check_out_at)!);
+      return Number.isFinite(ci)&&Number.isFinite(co)&&co>ci&&start>=ci&&end<=co;
+    });
+    if(!insideAttendance)conflict("PAYROLL_EXTRA_OUTSIDE_ATTENDANCE");
+    const existing=(await this.db.prepare(
+      "SELECT r.status,r.requested_start_at,r.requested_end_at,d.decision,d.approved_start_at,d.approved_end_at "+
+      "FROM payroll_extra_time_requests r LEFT JOIN payroll_extra_time_decisions d ON d.request_id=r.id "+
+      "WHERE r.staff_member_id=? AND r.center_id=? AND r.assignment_id=? AND r.work_date=? AND r.status='PENDING'"
+    ).bind(staffId,input.centerId,input.assignmentId,input.workDate)
+      .all<{status:string;requested_start_at:string;requested_end_at:string;decision:string|null;approved_start_at:string|null;approved_end_at:string|null}>()).results;
+    const activeExisting=existing
+      .filter(r=>r.decision!=="REJECTED")
+      .map(r=>({start:Date.parse(r.decision==="APPROVED"?(r.approved_start_at??r.requested_start_at):r.requested_start_at),end:Date.parse(r.decision==="APPROVED"?(r.approved_end_at??r.requested_end_at):r.requested_end_at)}))
+      .filter(x=>Number.isFinite(x.start)&&Number.isFinite(x.end)&&x.end>x.start);
+    if(overlapsAny(start,end,activeExisting))conflict("PAYROLL_EXTRA_REQUEST_OVERLAP");
     const projection=await new WorkforceDailySalaryResolver(this.db).resolve(staffId,input.centerId,input.workDate);
-    if(projection.status==="READY" && fullyCovered(start,end,projection.payableIntervals))
+    if(projection.status==="READY" && overlapsAny(start,end,projection.payableIntervals.map(i=>({start:Date.parse(i.startsAt),end:Date.parse(i.endsAt)}))))
       conflict("PAYROLL_EXTRA_ALREADY_PAID_STANDARD");
     const id=createCanonicalId<"payroll_extra_time_request">(),at=this.clock().toISOString();
     const event=createAuditEvent(context,"PAYROLL_EXTRA_TIME_REQUESTED","payroll_extra_time_request",id,
@@ -135,17 +189,16 @@ function sameRequest(row:Row,input:ExtraTimeCreateInput,staffId:StaffId,start:nu
     conflict("PAYROLL_EXTRA_TIME_IDEMPOTENCY_MISMATCH");
   return project(row);
 }
-function fullyCovered(
-  start:number,end:number,intervals:readonly {startsAt:string;endsAt:string}[],
-):boolean {
-  let cursor=start;
-  for(const interval of [...intervals].sort((a,b)=>Date.parse(a.startsAt)-Date.parse(b.startsAt))) {
-    const from=Date.parse(interval.startsAt),to=Date.parse(interval.endsAt);
-    if(from>cursor)break;
-    cursor=Math.max(cursor,to);
-    if(cursor>=end)return true;
-  }
-  return false;
+function overlapsAny(start:number,end:number,intervals:readonly {start:number;end:number}[]):boolean {
+  return intervals.some(interval=>Number.isFinite(interval.start)&&Number.isFinite(interval.end)&&start<interval.end&&end>interval.start);
+}
+function toVietnamInstant(value:string,workDate:string):number|null{
+  if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(value)||value.slice(0,10)!==workDate)return null;
+  const stamp=value.length===16?value+":00":value;
+  const epoch=Date.parse(stamp+"+07:00");
+  if(!Number.isFinite(epoch))return null;
+  const roundTrip=new Date(epoch+7*60*60_000).toISOString().slice(0,19);
+  return roundTrip===stamp?epoch:null;
 }
 function normalizeInstant(value:string,workDate:string):number {
   if(typeof value!=="string"||
